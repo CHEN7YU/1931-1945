@@ -57,6 +57,7 @@ import { createQualitySettings, QUALITY_EFFECTS } from './quality.js';
 import { canWeaponDamageTarget, canRiflemanTrackTarget, damageForTarget, rifleArmorResponse, rifleAIFireDelay, rifleAIHitChance } from './combat-targets.js';
 import { createDaylight, configureSunShadow } from './lighting.js';
 import { createCombatEffects, captureImpact } from './combat-effects.js';
+import { createGroundBloodStains, recordBloodStain } from './blood-stains.js';
 import { createTracerPool } from './tracer-pool.js';
 import { BATTLE_RULES, AIRCRAFT_SQUAD_SIZE, battleRoster, nanjingBattleRoster, stagingSpawns, formationPositions, validateRoster, armySummary, sectionOffset, holdDestination, isVehicleUnit, FormationPlacementError, reinforcementDue, battleSpawn, infantryEquipment } from './battle-roster.js';
 import { SpatialGrid, obstacleLookup } from './spatial.js';
@@ -789,6 +790,8 @@ const civilianNavigationLookup = nanjingCampaignMode ? obstacleLookup(world.civi
 const movementCollision = createMovementObstacles(groundCollision, entities.vehicles, vehicleCollider);
 const daylight = createDaylight(scene, sun, hemisphere, scene.fog);
 const combatEffects = createCombatEffects(scene, camera, world.groundHeight, (x, z) => !world.isDeepWater?.(x, z));
+const groundBlood = createGroundBloodStains(scene, (x, z, y) => world.walkHeight(x, z, y),
+  (x, z) => !world.isDeepWater?.(x, z));
 const grenadeRenderer = createGrenadeRenderer(scene, camera, nraCharacter?.createGrenadeHand);
 const weaponHands = nraCharacter ? createWeaponHands(nraCharacter.createWeaponHand) : null;
 const supportViewHands = nraCharacter ? createSupportViewHands(nraCharacter.createWeaponHand, {
@@ -1655,6 +1658,7 @@ function presentCombatEvents(bornAt = time) {
       }
     } else if (event.type === 'impact') {
       if (event.kind) combatEffects.hit(event, bornAt);
+      else if (event.flesh) combatEffects.blood(position(event.position), position(event.direction), bornAt);
       else renderImpact(position(event.position), bornAt);
     } else if (event.type === 'explosion') {
       combatEffects.explosion(position(event.position), bornAt, event.radius, event.style, event.surface ?? null);
@@ -2046,6 +2050,7 @@ function clearActors(list, preserveCorpses = false) {
   nraCharacter?.remove(removed);
   ijaCharacter?.remove(removed);
   for (const actor of removed) {
+    groundBlood.forget(actor);
     if (actor.health <= 0) actor.corpseRemoved = true;
     releaseEmplacement(actor, false);
     aiDecisions.forget(actor);
@@ -2097,6 +2102,7 @@ function clearTransient() {
   combatFeedback.clear(); recoil = 0; rifleRecoil.clear();
   $('hit-marker').style.opacity = $('damage-vignette').style.opacity = '0';
   combatEffects.clear();
+  groundBlood.clear();
   for (const effect of [...effects]) removeEffect(effect);
   tracerPool.reset();
   for (const mesh of shellViews.values()) scene.remove(mesh);
@@ -3389,7 +3395,7 @@ function acceptedWeaponDamage(weaponKind, targetKind, amount, hitZone = null) {
   return damage;
 }
 
-function hurt(actor, damage, source, weaponKind = 'rifle', hitZone = null, hitDirection = null, blastOrigin = null) {
+function hurt(actor, damage, source, weaponKind = 'rifle', hitZone = null, hitDirection = null, blastOrigin = null, bulletHit = null) {
   if (finalBoardingDamageHeld(nanjingCampaign, time, source, actor)) return;
   if (sihangCampaignMode && sihangCampaign.outcome) return;
   if (sihangCampaignMode && source?.team === 'enemy' && !sihangEnemyTargetAllowed(actor)) return;
@@ -3400,6 +3406,10 @@ function hurt(actor, damage, source, weaponKind = 'rifle', hitZone = null, hitDi
   if (transport) {
     damageVehicle(transport, damage, source, weaponKind);
     return;
+  }
+  if (bulletHit && actor.nativeMotion) {
+    const character = actor.friendly ? nraCharacter : ijaCharacter;
+    recordBloodStain(actor, bulletHit, hitDirection, time, name => character.sampleBloodBone(actor, time, name));
   }
   const previous = actor.health;
   if (source?.team === 'enemy') activateSihangWaveCover(actor);
@@ -3497,6 +3507,7 @@ function finishActorDeath(actor, source) {
         }
         corpses.set(actor.id, actor);
         actor.blastReaction = null;
+        groundBlood.queue(actor);
       }
     }
     if (!actor.friendly) {
@@ -3985,9 +3996,10 @@ function fire() {
     const muzzle = unit.type === 'infantry' ? weapon.userData.rifle.muzzle.getWorldPosition(new THREE.Vector3())
       : cannonPoint ? new THREE.Vector3(cannonPoint.x, cannonPoint.y, cannonPoint.z)
       : transport?.type === 'plane' ? start.clone() : new THREE.Vector3(.28, -.25, -1.25).applyMatrix4(camera.matrixWorld);
+    const travel = direction.clone();
     if (unit.type === 'infantry' || unit.type === 'tank') {
       // Aim at the sight ray's target, but resolve the shot from the physical muzzle.
-      const travel = end.clone().sub(muzzle);
+      travel.copy(end).sub(muzzle);
       if (travel.dot(direction) <= 0) travel.copy(direction);
       ray.set(muzzle, travel.normalize()); ray.far = shotRange;
       hit = ray.intersectObjects([...solidIndex.candidates(muzzle, travel, ray.far), ...vehicleSolids(transport?.id), ...enemyModels], true)[0];
@@ -4019,15 +4031,17 @@ function fire() {
       if (hit?.object.userData.actor) hurt(hit.object.userData.actor, TYPES.tank.damage, source, 'cannon');
       if (shellSurface) explode(end, TYPES.tank.damage, 11, source, 'explosion', shellSurface);
     } else if (hit) {
-      const impact = hit.object.userData.actor ? { position: end, kind: null } : captureImpact(hit, end.clone().sub(muzzle).normalize());
+      const actor = hit.object.userData.actor;
+      const impact = actor ? { position: end, kind: null, flesh: true, direction: travel }
+        : captureImpact(hit, end.clone().sub(muzzle).normalize());
       combatEvents.publish('impact', { ...impact, source }, time);
       if (hit.object.userData.vehicleId) {
         const hitVehicle = entities.vehicles.get(hit.object.userData.vehicleId);
         damageVehicle(hitVehicle, TYPES[unit.type].damage, source, unit.type === 'plane' ? 'aircraft-gun' : 'rifle');
       }
-      if (hit.object.userData.actor) {
-        hurt(hit.object.userData.actor, TYPES[unit.type].damage, source, unit.type === 'plane' ? 'aircraft-gun' : 'rifle',
-          hit.object.userData.hitZone, end.clone().sub(muzzle));
+      if (actor) {
+        hurt(actor, TYPES[unit.type].damage, source, unit.type === 'plane' ? 'aircraft-gun' : 'rifle',
+          hit.object.userData.hitZone, end.clone().sub(muzzle), null, hit);
       }
     }
     ray.far = Infinity;
@@ -4200,15 +4214,15 @@ function fireAutomaticShot(transport, shot, source, start, yaw, pitch, aircraft 
   if (combatSounds.length > 32) combatSounds.shift();
   if (civilianHit) {
     applyCivilianDamage(civilianHit.civilian, settings.damage, source);
-    combatEvents.publish('impact', { position: end, kind: null, source }, time);
+    combatEvents.publish('impact', { position: end, kind: null, flesh: true, direction: travel, source }, time);
     return;
   }
   if (!hit) return;
   const actor = hit.object.userData.actor;
-  const impact = actor ? { position: end, kind: null } : captureImpact(hit, travel);
+  const impact = actor ? { position: end, kind: null, flesh: true, direction: travel } : captureImpact(hit, travel);
   combatEvents.publish('impact', { ...impact, source }, time);
   const damageKind = settings.antiAircraft ? 'anti-aircraft-gun' : aircraft ? 'aircraft-gun' : 'rifle';
-  if (actor && actor.team !== transport.team) hurt(actor, settings.damage, source, damageKind, hit.object.userData.hitZone, travel);
+  if (actor && actor.team !== transport.team) hurt(actor, settings.damage, source, damageKind, hit.object.userData.hitZone, travel, null, hit);
   const vehicle = entities.vehicles.get(hit.object.userData.vehicleId);
   if (vehicle && vehicle.team !== transport.team) damageVehicle(vehicle, settings.damage, source, damageKind);
 }
@@ -5623,7 +5637,7 @@ function fightFromCover(actor, target, dt, tankCover = null, stationary = false)
   if (battleRandom() < rifleAIHitChance(distance, suppressed)) {
     const hit = soldierHits.raycast(target, time, muzzle, threat.clone().sub(muzzle).normalize(), bodyRay);
     if (hit && hit.distance <= 75 && hasLine(muzzle, hit.point, 75)) {
-      hurt(target, TYPES.infantry.damage, source, 'rifle', hit.object.userData.hitZone, hit.point.clone().sub(muzzle));
+      hurt(target, TYPES.infantry.damage, source, 'rifle', hit.object.userData.hitZone, hit.point.clone().sub(muzzle), null, hit);
     }
   }
 }
@@ -9505,8 +9519,9 @@ function tickFrame(now) {
     const detailLimit = settings.automaticLevel === 3 ? 2 : undefined;
     const distantPreset = settings.automaticLevel > 0 ? 'low' : settings.preset;
     const distantScale = settings.automaticLevel >= 2 ? .7 : 1;
-    nraCharacter?.update(displayed.filter(actor => actor.team === 'friendly'), time, entities.control.soldierId, settings.preset, { detailLimit, distantPreset, distantScale });
-    ijaCharacter?.update(displayed.filter(actor => actor.team === 'enemy'), time, entities.control.soldierId, settings.preset, { detailLimit, distantPreset, distantScale });
+    const quality = { detailLimit, distantPreset, distantScale, bloodStains: charactersVisible && settings.effects.hitParticles };
+    nraCharacter?.update(displayed.filter(actor => actor.team === 'friendly'), time, entities.control.soldierId, settings.preset, quality);
+    ijaCharacter?.update(displayed.filter(actor => actor.team === 'enemy'), time, entities.control.soldierId, settings.preset, quality);
   });
   const supportActor = controlledSoldier(entities), supportPoint = emplacements.get(supportActor?.emplacementId);
   if (supportViewHands) {
@@ -9522,7 +9537,11 @@ function tickFrame(now) {
   if (nanjingCampaignMode || sihangCampaignMode) updateCivilianAppearance(world.civilianVisuals, camera, graphics.snapshot.preset);
   if (benchmark) telemetry.add('instancesMs', performance.now() - instancesStarted);
   const effectsStarted = benchmark ? performance.now() : 0;
-  performanceDiagnostics.measure('effects', () => combatEffects.render(time, entities.vehicles.values()));
+  performanceDiagnostics.measure('effects', () => {
+    groundBlood.update(time, graphics.snapshot.effects.hitParticles,
+      actor => (actor.friendly ? nraCharacter : ijaCharacter).sampleAnatomy(actor, time).Spine);
+    combatEffects.render(time, entities.vehicles.values());
+  });
   if (benchmark) telemetry.add('effectsMs', performance.now() - effectsStarted);
   const renderStarted = benchmark ? performance.now() : 0;
   performanceDiagnostics.measure('presentation', () => staticRescue?.update({
@@ -10122,6 +10141,9 @@ if (queryDiagnostics) {
 
 // A read-only snapshot makes local smoke tests observable without exposing gameplay mutations.
 Object.defineProperty(window, '__battle', { get: () => ({
+  bloodStains: { ground: groundBlood.snapshot, uniform: [
+    ...(nraCharacter?.counts.bloodStains ?? []), ...(ijaCharacter?.counts.bloodStains ?? []),
+  ] },
   recoveredErrors: fatalReporter.recoveries,
   startupResources: { ...startupResources, textures: textureBudget.snapshot },
   corpses: { rules: CORPSE_RULES, count: corpses.size, members: [...corpses.values()].map(actor => ({

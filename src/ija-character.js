@@ -163,6 +163,7 @@ export async function loadIjaCharacter(walkHeightAt = walkHeight, { textureBudge
         if (actor.formation?.sihangDemolition) { gun.visible = false; flag.visible = false; }
       }),
       sampleAnatomy,
+      boneMatrix(name) { const bone = bones.get(name); bone.updateWorldMatrix(true, false); return bone.matrixWorld; },
       get anatomy() { return readAnatomicalBones(bones); },
       get snapshot() {
         const point = name => bones.get(name).getWorldPosition(new THREE.Vector3()).toArray();

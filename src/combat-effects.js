@@ -8,6 +8,7 @@ import { blastProfile } from './blast-profiles.js';
 import { createBombAftermath } from './bomb-aftermath.js';
 
 const colors = { stone: 0xada695, soil: 0x83715a, wood: 0x796048, generic: 0x96968b, muzzle: 0xb7b6b0,
+  blood: 0x8e2028,
   'blast-dust': 0x9b8a6e, 'blast-smoke': 0x666560, 'blast-flash': 0xffc575,
   'blast-fire': 0xff8a24, 'blast-soot': 0x292724, 'blast-wave': 0xc9b58e };
 const fragmentColors = Object.fromEntries(Object.entries(colors).map(([name, value]) => [name, new THREE.Color(value)]));
@@ -136,7 +137,8 @@ export function createCombatEffects(scene, camera, groundHeight, isGround = () =
         cloud.size * (1 + t * (fire ? 1.7 : cloud.kind === 'blast-dust' ? 1.1 : 2.4)), 1);
       sprite.material.color.setHex(colors[cloud.kind]);
       if (shell && smoke) sprite.material.color.setHex(0x454239);
-      sprite.material.opacity = (shell ? .96 : blast ? .62 : .28) * (1 - t) * (smoke ? Math.min(1, (shell ? .35 : .2) + t * 7) : 1);
+      sprite.material.opacity = (shell ? .96 : blast ? .62 : cloud.kind === 'blood' ? .55 : .28) * (1 - t) *
+        (smoke ? Math.min(1, (shell ? .35 : .2) + t * 7) : 1);
       const flash = cloud.kind === 'muzzle' && cloud.age < .05 || cloud.kind === 'blast-flash';
       sprite.material.blending = flash || fire ? THREE.AdditiveBlending : THREE.NormalBlending;
       if (flash) { sprite.material.color.setHex(cloud.kind === 'muzzle' ? 0xffdfa0 : 0xffc575); sprite.material.opacity = .85 * (1 - t); }
@@ -169,11 +171,12 @@ export function createCombatEffects(scene, camera, groundHeight, isGround = () =
     display();
   };
   const emit = (position, normal, kind, time) => {
-    const low = settings.preset === 'low', muzzle = kind === 'muzzle';
+    const low = settings.preset === 'low', muzzle = kind === 'muzzle', blood = kind === 'blood';
     emitCombatParticles(state, position, normal, kind, {
-      fragmentCount: muzzle ? 0 : low ? 3 : 8, fragmentLimit: low ? 32 : PARTICLE_LIMITS.fragments,
-      clouds: muzzle || !low, cloudLimit: low ? 6 : PARTICLE_LIMITS.clouds,
-      lightLimit: !low && settings.effects.muzzleLight ? PARTICLE_LIMITS.lights : 0,
+      fragmentCount: muzzle ? 0 : blood ? low ? 2 : 5 : low ? 3 : 8,
+      fragmentLimit: low ? 32 : PARTICLE_LIMITS.fragments,
+      clouds: muzzle || blood || !low, cloudLimit: low ? 6 : PARTICLE_LIMITS.clouds,
+      lightLimit: !blood && !low && settings.effects.muzzleLight ? PARTICLE_LIMITS.lights : 0,
       time,
     });
   };
@@ -236,6 +239,12 @@ export function createCombatEffects(scene, camera, groundHeight, isGround = () =
       const normal = new THREE.Vector3(impact.normal.x, impact.normal.y, impact.normal.z);
       lastImpact = { kind: impact.kind, position: position.toArray(), normal: normal.toArray() };
       emit(position, normal, impact.kind, time);
+    },
+    blood(position, direction, time) {
+      const point = new THREE.Vector3(position.x, position.y, position.z);
+      if (!settings.effects.hitParticles || camera.position.distanceTo(point) > 100) return;
+      lastImpact = { kind: 'blood', position: point.toArray(), normal: [direction.x, direction.y, direction.z] };
+      emit(point, direction, 'blood', time);
     },
     explosion(position, time, radius = 7, style = 'default', surface = null) {
       const visible = (Boolean(blastProfile(style)) || settings.effects.hitParticles) &&

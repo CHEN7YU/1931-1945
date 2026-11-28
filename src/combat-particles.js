@@ -28,7 +28,7 @@ export function trimCombatParticles(state, limits, keepCloud = () => true) {
 
 export function emitCombatParticles(state, position, normal, kind, options) {
   if (!valid(position) || !valid(normal)) throw new RangeError('Combat effects require finite world position and normal');
-  if (!['stone', 'soil', 'wood', 'generic', 'muzzle'].includes(kind)) throw new RangeError(`Unknown particle kind: ${kind}`);
+  if (!['stone', 'soil', 'wood', 'generic', 'muzzle', 'blood'].includes(kind)) throw new RangeError(`Unknown particle kind: ${kind}`);
   for (const [key, cap] of [['fragmentCount', PARTICLE_LIMITS.fragments], ['fragmentLimit', PARTICLE_LIMITS.fragments], ['cloudLimit', PARTICLE_LIMITS.clouds], ['lightLimit', PARTICLE_LIMITS.lights]]) {
     if (!Number.isInteger(options[key]) || options[key] < 0 || options[key] > cap) throw new RangeError(`Invalid particle budget: ${key}`);
   }
@@ -36,21 +36,25 @@ export function emitCombatParticles(state, position, normal, kind, options) {
   const random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
   const length = Math.hypot(normal.x, normal.y, normal.z);
   if (length < .001) throw new RangeError('Combat effect normal cannot be zero');
-  const n = { x: normal.x / length, y: normal.y / length, z: normal.z / length };
+  const blood = kind === 'blood', side = blood ? -1 : 1;
+  const n = { x: normal.x * side / length, y: normal.y * side / length, z: normal.z * side / length };
   const origin = { x: position.x + n.x * .025, y: position.y + n.y * .025, z: position.z + n.z * .025 };
   const bornAt = options.time ?? state.time;
   if (!Number.isFinite(bornAt)) throw new RangeError('Particle birth time must be finite');
   for (let i = 0; i < options.fragmentCount && options.fragmentLimit > 0; i++) {
     const jitter = { x: random() - .5, y: random() - .5, z: random() - .5 };
     const dot = jitter.x * n.x + jitter.y * n.y + jitter.z * n.z;
-    const speed = (kind === 'soil' ? .75 : 1.2) + random();
-    Object.assign(take(state, 'fragments', options.fragmentLimit), { ...origin, vx: (n.x + (jitter.x - dot * n.x) * .9) * speed,
-      vy: (n.y + (jitter.y - dot * n.y) * .9) * speed + .3,
-      vz: (n.z + (jitter.z - dot * n.z) * .9) * speed, age: 0, life: .3 + random() * .35,
-      size: .012 + random() * .018, kind, spin: random() * 6.28, bornAt });
+    const speed = blood ? 1.1 + random() * 1.3 : (kind === 'soil' ? .75 : 1.2) + random();
+    Object.assign(take(state, 'fragments', options.fragmentLimit), { ...origin, vx: (n.x + (jitter.x - dot * n.x) * (blood ? 1.3 : .9)) * speed,
+      vy: (n.y + (jitter.y - dot * n.y) * (blood ? 1.3 : .9)) * speed + (blood ? .12 : .3),
+      vz: (n.z + (jitter.z - dot * n.z) * (blood ? 1.3 : .9)) * speed, age: 0,
+      life: blood ? .18 + random() * .18 : .3 + random() * .35,
+      size: blood ? .016 + random() * .014 : .012 + random() * .018, kind, spin: random() * 6.28, bornAt });
   }
-  if (options.clouds && options.cloudLimit > 0) Object.assign(take(state, 'clouds', options.cloudLimit), { ...origin, vx: n.x * .12, vy: .15 + Math.max(0, n.y) * .13,
-    vz: n.z * .12, age: 0, life: kind === 'muzzle' ? .32 : .45, size: kind === 'muzzle' ? .16 : .25,
+  if (options.clouds && options.cloudLimit > 0) Object.assign(take(state, 'clouds', options.cloudLimit), { ...origin,
+    vx: n.x * (blood ? .3 : .12), vy: .15 + Math.max(0, n.y) * .13,
+    vz: n.z * (blood ? .3 : .12), age: 0, life: blood ? .24 : kind === 'muzzle' ? .32 : .45,
+    size: blood ? .22 : kind === 'muzzle' ? .16 : .25,
     kind, rotation: random() * 6.28, bornAt });
   if (kind === 'muzzle' && options.lightLimit > 0) Object.assign(take(state, 'lights', options.lightLimit),
     { ...origin, age: 0, life: .05, intensity: 9, distance: 3, bornAt });

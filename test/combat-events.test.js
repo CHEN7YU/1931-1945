@@ -62,6 +62,22 @@ test('shot, impact and explosion render in order exactly once and publishing nev
   assert.deepEqual(events.snapshot.published, events.snapshot.presented);
   assert.equal(events.snapshot.pending, 0);
 });
+test('flesh impacts keep a finite shot direction without retaining actors or changing surface impacts', () => {
+  const events = createCombatEvents(), direction = { x: 0, y: .1, z: -1 }, actor = { health: 100 };
+  const impact = events.publish('impact', { source: source(), position: { x: 1, y: 2, z: 3 }, flesh: true, direction, actor }, 1);
+  direction.z = 999;
+  assert.equal(impact.flesh, true);
+  assert.deepEqual(impact.direction, { x: 0, y: .1, z: -1 });
+  assert.equal('actor' in impact, false);
+  const surface = events.publish('impact', { source: source(), position: { x: 1, y: 2, z: 3 }, kind: 'stone',
+    normal: { x: 0, y: 1, z: 0 } }, 1);
+  assert.equal(surface.flesh, false);
+  assert.equal(surface.direction, null);
+  assert.throws(() => events.publish('impact', { source: source(), position: { x: 0, y: 0, z: 0 },
+    flesh: true, direction: { x: 0, y: 0, z: 0 } }, 1), /nonzero shot direction/);
+  assert.throws(() => events.publish('impact', { source: source(), position: { x: 0, y: 0, z: 0 },
+    kind: 'stone', flesh: true, direction: { x: 0, y: 0, z: 1 }, normal: { x: 0, y: 1, z: 0 } }, 1), /Invalid flesh impact/);
+});
 test('a full 200-actor shot/impact burst is bounded, and overflow is explicit rather than silently dropped', () => {
   const events = createCombatEvents();
   for (let i = 0; i < COMBAT_EVENT_LIMIT; i++) {

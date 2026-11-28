@@ -15,13 +15,22 @@ export function readAnatomicalBones(bones) {
 }
 
 export function createHitPoseSampler(createView) {
-  let view = null;
-  return (actor, now) => {
+  let view = null, sampledActor = null, sampledTime = null;
+  const update = (actor, now) => {
     view ??= createView();
     if (view.actorId !== actor.id) view.bind(actor.id);
     view.update(actor, now, null);
+    sampledActor = actor; sampledTime = now;
+  };
+  const sample = (actor, now) => {
+    update(actor, now);
     return view.anatomy;
   };
+  sample.boneMatrix = (actor, now, bone) => {
+    if (actor !== sampledActor || now !== sampledTime) update(actor, now);
+    return view.boneMatrix(bone);
+  };
+  return sample;
 }
 
 class HitEllipsoid extends Object3D {

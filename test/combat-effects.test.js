@@ -80,6 +80,33 @@ test('nearby shell impact does not replace the field gun muzzle smoke', () => {
   assert.equal(effects.snapshot.clouds, 0);
 });
 
+test('body hits render a brief red burst in high and low quality without creating a light', () => {
+  const { effects, fragments } = fixture();
+  for (const [preset, expectedFragments] of [['high', 5], ['low', 2]]) {
+    effects.clear();
+    effects.configure({ ...settings, preset });
+    effects.blood({ x: 0, y: 1.2, z: -5 }, { x: 0, y: 0, z: -1 }, 0);
+    effects.render(0);
+    const snapshot = effects.snapshot, color = new THREE.Color();
+    assert.equal(snapshot.fragments, expectedFragments);
+    assert.equal(snapshot.clouds, 1);
+    assert.equal(snapshot.visibleLights, 0);
+    assert.equal(snapshot.lastImpact.kind, 'blood');
+    assert.ok(snapshot.renderedFragments > 0 && snapshot.renderedClouds > 0);
+    fragments.getColorAt(0, color);
+    assert.ok(color.r > color.g * 2 && color.r > color.b * 1.5, 'blood flecks use a dark red tint');
+    effects.render(.5);
+    assert.equal(effects.snapshot.fragments, 0);
+    assert.equal(effects.snapshot.clouds, 0);
+  }
+  effects.clear();
+  effects.configure({ ...settings, effects: { ...settings.effects, hitParticles: false } });
+  effects.blood({ x: 0, y: 1.2, z: -5 }, { x: 0, y: 0, z: -1 }, 1);
+  assert.equal(effects.snapshot.fragments + effects.snapshot.clouds, 0);
+  effects.configure(settings);
+  assert.throws(() => effects.blood({ x: 0, y: 1.2, z: -5 }, { x: 0, y: 0, z: 0 }, 1), RangeError);
+});
+
 test('tank fire and aircraft smoke both receive a single-use live vehicle registry iterator', () => {
   const { effects } = fixture();
   const registry = new Map([

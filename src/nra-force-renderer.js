@@ -25,6 +25,7 @@ import { createEmplacementModel } from './emplacement-model.js';
 import { INFANTRY_AIM_PITCH } from './infantry-aim.js';
 import { beginBlastReaction, sampleBlastReaction, BLAST_POSE_TIMES, BLAST_REACTION } from './blast-reaction.js';
 import { createEvacuationInstances, setInstanceEvacuationOpacity, setViewEvacuationOpacity } from './evacuation-fade.js';
+import { createUniformBloodStains } from './blood-stains.js';
 
 export function nativeActionWeights(value, frames, times = null) {
   if (!Number.isFinite(value) || value < 0 || value > 1 || !Number.isInteger(frames) || frames < 2)
@@ -868,10 +869,10 @@ function* createNraForceRendererWork(scene, camera, template, capacity, { team, 
       for (const id of ids) coarseIds.delete(id);
       if (focused && ids.has(focused.actorId)) focused = null;
       for (const slot of slots) if (ids.has(slot.actorId)) {
-        slot.actorId = null; slot.view.bind(null);
+        slot.blood?.restore(); slot.actorId = null; slot.view.bind(null);
       }
     },
-    update(actors, now, controlledId, preset, { detailLimit = null, distantPreset = preset, distantScale = 1 } = {}) {
+    update(actors, now, controlledId, preset, { detailLimit = null, distantPreset = preset, distantScale = 1, bloodStains = false } = {}) {
       if (!['high', 'low'].includes(distantPreset)) throw new RangeError('Invalid distant character quality');
       if (!Number.isFinite(distantScale) || distantScale < .65 || distantScale > 1)
         throw new RangeError('Invalid distant character distance scale');
@@ -889,6 +890,7 @@ function* createNraForceRendererWork(scene, camera, template, capacity, { team, 
       summary = { assigned: 0, near: 0, far: 0, coarse: 0, hidden: 0, culled: 0, batches: 0 };
       summary.weaponGeometryTriangles = 0; summary.weaponGeometryTrianglesWithoutLod = 0;
       summary.coarseWeapons = 0;
+      summary.bloodStains = [];
       camera.updateMatrixWorld();
       projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(projection);
       const candidates = [], visible = [], budget = Math.min(preset === 'low' ? 3 : 6, detailLimit ?? 6, lowMemory ? 2 : 6),
@@ -908,17 +910,25 @@ function* createNraForceRendererWork(scene, camera, template, capacity, { team, 
         visible.push({ actor, distance });
         const existing = slots.some(slot => slot.actorId === actor.id);
         const falling = actor.casualty && now < actor.casualty.time + actor.casualty.duration;
-        if (distance <= (falling ? 40 : limit) + (existing ? 3 : 0))
-          candidates.push({ actor, priority: distance - (existing ? 2 : 0) + (falling ? -40 : actor.health <= 0 ? 6 : 0) });
+        const stained = bloodStains && actor.bloodStains?.length;
+        const freshStain = stained && now - actor.bloodStains.at(-1).time < 4;
+        if (distance <= (falling ? 40 : stained ? limit + 8 : limit) + (existing ? 3 : 0))
+          candidates.push({ actor, priority: distance - (existing ? 2 : 0) + (falling ? -40 : freshStain ? -8 : actor.health <= 0 ? 6 : 0) });
       }
       candidates.sort((a, b) => a.priority - b.priority);
       const detailed = new Set(candidates.slice(0, budget).map(candidate => candidate.actor.id));
+      for (const slot of slots) slot.blood?.restore();
       for (const slot of slots) if (slot.actorId && !detailed.has(slot.actorId)) { slot.actorId = null; slot.view.bind(null); }
       for (const { actor, distance } of visible) {
         if (detailed.has(actor.id)) {
-          const view = slotFor(actor, budget).view;
+          const slot = slotFor(actor, budget), { view } = slot;
           view.update(actor, now, controlledId); tiers.set(actor.id, 'skinned'); summary.near++;
           setViewEvacuationOpacity(view.root, actor.sihangEvacuationOpacity);
+          if (bloodStains && actor.bloodStains?.length && (actor.sihangEvacuationOpacity ?? 1) === 1) {
+            slot.blood ??= createUniformBloodStains();
+            const count = slot.blood.apply(view.root, actor.bloodStains, now, name => view.boneMatrix(name));
+            if (count) summary.bloodStains.push({ actorId: actor.id, count });
+          }
           summary.batches += view.drawBatches;
         } else {
           const pose = sampleNraPhase(actor);
@@ -1183,6 +1193,7 @@ function* createNraForceRendererWork(scene, camera, template, capacity, { team, 
       if (typeof template.sampleAnatomy !== 'function') throw new Error('Character factory lacks an anatomical pose sampler');
       return template.sampleAnatomy(actor, now);
     },
+    sampleBloodBone(actor, now, name) { return template.sampleAnatomy.boneMatrix(actor, now, name); },
     get issue() { return slots.find(slot => slot.actorId && slot.view.issue)?.view.issue ?? null; },
     get counts() { return { ...summary, poolSize: slots.length, poseBanks: banks.length, lodReady, poseLod: { ...poseLod }, weaponLod: { ...weaponLod } }; },
     get snapshot() { return { ...summary, poolSize: slots.length, poseBanks: banks.length, lodReady,

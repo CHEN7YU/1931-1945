@@ -252,6 +252,7 @@ export async function loadNraCharacter(walkHeightAt = walkHeight, { textureBudge
       casualtyPose = blast ? applyCasualty({ ...actor, casualty: blast }, 0) : actor.casualty ? applyCasualty(actor, now) : null;
     }),
     sampleAnatomy,
+    boneMatrix(name) { const bone = canonical.get(name); bone.updateWorldMatrix(true, false); return bone.matrixWorld; },
     get anatomy() { return readAnatomicalBones(canonical); },
     get snapshot() {
       const point = name => canonical.get(name).getWorldPosition(new THREE.Vector3()).toArray();

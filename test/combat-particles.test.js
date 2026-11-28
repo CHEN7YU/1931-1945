@@ -70,6 +70,27 @@ test('visual input errors are explicit and do not poison the pool', () => {
   assert.throws(() => advanceCombatParticles(state, -1, () => 0), RangeError);
 });
 
+test('flesh impacts emit brief directional red flecks and a small cloud within the existing particle pools', () => {
+  for (const [low, fragmentCount] of [[false, 5], [true, 2]]) {
+    const state = createParticleState();
+    emitCombatParticles(state, position, { x: 0, y: 0, z: -1 }, 'blood', {
+      ...options, fragmentCount, fragmentLimit: low ? 32 : 96, clouds: true, cloudLimit: low ? 6 : 18, lightLimit: 0, time: .4,
+    });
+    assert.equal(state.fragments.length, fragmentCount);
+    assert.ok(state.fragments.every(particle => particle.kind === 'blood' && particle.z > position.z && particle.vz > 0 &&
+      particle.life <= .36 && particle.size <= .03));
+    assert.equal(state.clouds.length, 1);
+    assert.equal(state.clouds[0].kind, 'blood');
+    assert.ok(state.clouds[0].z > position.z && state.clouds[0].vz > 0,
+      'blood emerges from the entry side instead of being spawned inside the target');
+    assert.ok(state.clouds[0].life <= .24 && state.lights.length === 0);
+    advanceCombatParticles(state, .25, () => .45, .65);
+    assert.equal(state.clouds.length, 0);
+    assert.ok(state.fragments.length <= fragmentCount);
+    for (const [name, cap] of Object.entries(PARTICLE_LIMITS)) assert.equal(state[name].length + state.free[name].length, cap);
+  }
+});
+
 test('explosions have a short flash, ballistic fragments, outward dust and lingering smoke in the existing bounded pools', () => {
   for (const low of [false, true]) {
     const state = createParticleState();
