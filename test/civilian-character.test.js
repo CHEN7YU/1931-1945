@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { civilianAppearanceProfile, createCivilianCharacterFactory, updateCivilianAppearance } from '../src/civilian-character.js';
-import { updateFerryVisibility, restoreFerryPassenger } from '../src/nanjing-ferry.js';
+import { NANJING_FERRY_ROUTE, updateFerryVisibility, restoreFerryPassenger } from '../src/nanjing-ferry.js';
 
 test('shared civilian templates cover ages, sexes and clothing with one skinned draw per person', () => {
   const factory = createCivilianCharacterFactory(), people = [];
@@ -104,8 +104,9 @@ test('dense crowds cap detailed surfaces by preset and favor nearby people witho
 test('surface LOD respects private ferry fades and restores the selected shared material without mutating shore civilians', () => {
   const factory = createCivilianCharacterFactory(), scene = new THREE.Scene(), ferry = new THREE.Group();
   const person = factory.create(0, 'adult', 'woman', 'none'), camera = new THREE.PerspectiveCamera();
-  scene.add(ferry); ferry.add(person); ferry.position.x = -128;
-  camera.position.set(-128, 1, -3);
+  scene.add(ferry); ferry.add(person);
+  ferry.position.x = (NANJING_FERRY_ROUTE.hiddenX + NANJING_FERRY_ROUTE.visibleStartX) / 2;
+  camera.position.set(ferry.position.x, 1, -3);
   updateCivilianAppearance([person], camera, 'low');
   updateFerryVisibility(ferry);
   const faded = person.civilianSkin.mesh.material;

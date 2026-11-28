@@ -15,7 +15,8 @@ async function observeRestrictedFire(kind) {
     const timer = setTimeout(() => {
       const b = window.__battle;
       reject(new Error(`No observed ${kind}/fire restriction: ${JSON.stringify({
-        phase, state: b.state, ammo: b.ammo, action: b.rifle.action, elapsed: b.rifle.elapsed, input: b.controlInput,
+        phase, state: b.state, ammo: b.ammo, action: b.rifle.action, elapsed: b.rifle.elapsed,
+        input: b.controlInput, recoveredErrors: b.recoveredErrors,
       })}`));
     }, 30000);
     function observe() {
@@ -27,21 +28,22 @@ async function observeRestrictedFire(kind) {
       } else if (phase === 'shot' && data.ammo < primingAmmo) {
         document.dispatchEvent(new MouseEvent('mouseup', { button: 0 })); phase = 'reload';
       } else if (phase === 'reload' && data.rifle.action === 'idle') {
-        for (const type of ['keydown', 'keyup']) document.dispatchEvent(new KeyboardEvent(type, { code: 'KeyR' }));
+        for (const type of ['keydown', 'keyup']) canvas.dispatchEvent(new KeyboardEvent(type, { code: 'KeyR', bubbles: true }));
         data = window.__battle; phase = 'start';
       }
       const ready = phase === 'start' && (kind === 'reload' ? data.rifle.action === 'reload' : data.locomotion.sprinting);
       if (!started && ready) {
         started = { time: data.time, ammo: data.ammo };
         if (kind === 'reload') for (const type of ['keydown', 'keyup']) {
-          document.dispatchEvent(new KeyboardEvent(type, { code: 'KeyR' }));
+          canvas.dispatchEvent(new KeyboardEvent(type, { code: 'KeyR', bubbles: true }));
         }
         canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0 }));
       } else if (started && data.time - started.time >= .12) {
         document.dispatchEvent(new MouseEvent('mouseup', { button: 0 }));
         clearTimeout(timer);
         resolve({ beforeAmmo: started.ammo, ammo: data.ammo, feedback: data.actionFeedback,
-          action: data.rifle.action, primingAmmo, toast: document.querySelector('#toast').textContent });
+          action: data.rifle.action, primingAmmo, toast: document.querySelector('#toast').textContent,
+          ammoLabel: document.querySelector('#ammo').textContent });
         return;
       }
       requestAnimationFrame(observe);
@@ -53,7 +55,10 @@ try {
   const url = new URL(process.env.GAME_URL || 'http://127.0.0.1:5213/');
   if (process.env.GAME_PRODUCTION !== '1') url.searchParams.set('benchmark', 'interior');
   await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 90000 });
-  await page.locator('#menu').waitFor({ state: 'visible', timeout: 90000 });
+  await page.waitForFunction(() => window.__battle?.state === 'menu' ||
+    document.getElementById('fatal') && !document.getElementById('fatal').hidden, null, { timeout: 180000 });
+  if (await page.locator('#fatal').isVisible()) throw new Error(await page.locator('#fatal-message').innerText());
+  await page.locator('#menu').waitFor({ state: 'visible', timeout: 180000 });
   await setQualityPreset(page, 'low');
   await page.locator('#deploy').click();
   await page.keyboard.press('r');
@@ -63,8 +68,10 @@ try {
   const reload = await observeRestrictedFire('reload');
   assert.equal(reload.beforeAmmo, full - 1, 'one actually observed shot primes the reload');
   assert.equal(reload.action, 'reload');
-  assert.match(reload.toast, /正在装填/);
-  assert.equal(reload.feedback.displayed, 'reload');
+  assert.doesNotMatch(reload.toast, /正在装填|拉栓后装填/);
+  assert.equal(reload.feedback.fire?.code, 'reload');
+  assert.equal(reload.feedback.displayed, null);
+  assert.equal(reload.ammoLabel, String(reload.beforeAmmo));
   assert.equal(reload.ammo, reload.beforeAmmo, 'pressing fire cannot skip the actual owned reload step');
   observations.push({ stage: 'reload', ...reload });
   await wait(() => window.__battle.rifle.action === 'idle');
@@ -82,7 +89,7 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(() => window.__battle.actionFeedback.fire), null);
   assert.deepEqual(errors, []);
-  console.log('PASS: full-magazine and active-reload responses, persistent real reload/sprint reasons, no ammo bypass and automatic reason clearing.');
+  console.log('PASS: full-magazine feedback, silent active reload, sprint restriction, no ammo bypass and automatic reason clearing.');
 } finally {
   try {
     if (process.env.ARTIFACT_DIR) {

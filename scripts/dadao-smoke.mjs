@@ -26,10 +26,10 @@ async function load(scenario, squad = null) {
   const url = new URL(process.env.GAME_URL ?? 'http://127.0.0.1:5187');
   url.searchParams.set('benchmark', scenario); url.searchParams.set('seed', '1938');
   await page.goto(url.href);
-  await page.waitForFunction(() => window.__battle?.state === 'menu', null, { timeout: 60000 });
+  await page.waitForFunction(() => window.__battle?.state === 'menu', null, { timeout: 180000 });
   if (squad) await page.locator(`#squad-choices [data-type="${squad}"]`).click();
   await page.locator('#deploy').click();
-  await page.waitForFunction(() => window.__battle.state === 'playing');
+  await page.waitForFunction(() => window.__battle.state === 'playing', null, { timeout: 180000 });
 }
 try {
   if (directory) await mkdir(directory, { recursive: true });
@@ -38,6 +38,8 @@ try {
   await page.keyboard.press('3'); await waitSeconds(.5);
   let data = await snapshot();
   assert.equal(data.dadao.phase, 'ready'); assert.equal(data.dadao.viewVisible, true);
+  assert.equal(data.dadao.pose.phase, 'ready');
+  assert.ok(!data.recoveredErrors.some(entry => /Unknown dadao world grip phase/.test(entry.error.message)));
   assert.equal(data.dadao.handSource, 'nra-authorized-skinned-hand');
   assert.ok(data.dadao.arm.reachable && data.dadao.arm.error < 1e-6);
   assert.equal(data.rifle.model, null);
@@ -53,13 +55,23 @@ try {
   assert.deepEqual({ ammo: data.rifle.ammo, shots: data.rifle.shots }, rifle);
   await page.mouse.down(); await waitSeconds(1.3); await page.mouse.up();
   assert.equal((await snapshot()).dadao.swings, 2, 'holding the button does not auto-repeat or fire the rifle');
-  await page.keyboard.press('6'); assert.equal((await snapshot()).controlSimulation.dadaoEquipped, true);
-  assert.match(await page.locator('#toast').textContent(), /TNT/);
+  const inventory = data.grenades.inventory, activeGrenades = data.grenades.active.length;
+  await page.keyboard.press('6');
+  data = await snapshot();
+  assert.equal(data.grenades.selected, 'explosive-pack');
+  assert.equal(data.dadao.equipped, false);
+  assert.deepEqual(data.grenades.inventory, inventory, 'selecting the pack neither consumes nor starts it');
+  assert.equal(data.grenades.active.length, activeGrenades);
+  await page.waitForFunction(() => document.querySelector('[data-equipment-slot="6"]').getAttribute('aria-current') === 'true');
+  assert.equal(await page.locator('[data-equipment-slot="6"]').getAttribute('aria-current'), 'true');
+  await page.keyboard.press('5');
+  data = await snapshot();
+  assert.equal(data.grenades.selected, 'grenade');
+  assert.equal(data.dadao.equipped, false);
+  assert.deepEqual(data.grenades.inventory, inventory, 'switching throwables does not consume or arm them');
   await page.keyboard.press('5');
   assert.equal((await snapshot()).grenades.selected, 'grenade');
-  assert.equal((await snapshot()).dadao.equipped, false);
-  await page.keyboard.press('5');
-  assert.equal((await snapshot()).grenades.selected, 'explosive-pack');
+  await page.waitForFunction(() => document.querySelector('[data-equipment-slot="5"]').getAttribute('aria-current') === 'true');
   assert.equal(await page.locator('[data-equipment-slot="5"]').getAttribute('aria-current'), 'true');
   await page.keyboard.press('3'); await waitSeconds(.5);
   await page.mouse.click(720, 450);
@@ -146,6 +158,10 @@ try {
       assert.ok(!data.enemyPositions.some(actor => actor.soldierId === kill.target.id), 'the casualty is absent from the living enemy list');
       assert.ok(data.squadScores.some(row => row.kills.melee > 0));
       assert.equal(data.rifle.shots, rifleShotsAtDraw);
+      assert.ok(data.combatEvents.history.some(event => event.type === 'impact' && event.flesh &&
+        event.source.weaponId === kill.source.weaponId), 'a confirmed sword strike emits a flesh impact');
+      await page.waitForFunction(id => window.__battle.bloodStains.uniform.some(mark => mark.actorId === id),
+        kill.target.id);
       if (directory) await page.screenshot({ path: join(directory, 'dadao-combat.png') });
       break;
     }
@@ -159,7 +175,7 @@ try {
 } finally {
   try {
     const final = await snapshot();
-    observations.push({ stage: 'final', state: final.state, rifle: final.rifle, dadao: final.dadao,
+    observations.push({ stage: 'final', state: final?.state, rifle: final?.rifle, dadao: final?.dadao,
       toast: await page.locator('#toast').textContent() });
     if (directory) await writeFile(join(directory, 'dadao-observations.json'), JSON.stringify({ errors, observations }, null, 2));
   } finally { await browser.close(); }

@@ -23,6 +23,7 @@ export function drawDadao(state, now) {
   if (state.equipped) return;
   state.equipped = true;
   state.readyAt = now + DADAO.draw;
+  state.pose = { phase: 'draw', progress: 0 };
 }
 
 export function startDadaoSwing(state, now) {

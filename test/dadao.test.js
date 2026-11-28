@@ -83,6 +83,7 @@ test('drawing, windup, active cut, recovery and cooldown are separate; switching
   const state = createDadaoState();
   assert.equal(startDadaoSwing(state, 0, 1), false);
   drawDadao(state, 0);
+  assert.deepEqual(state.pose, { phase: 'draw', progress: 0 });
   assert.equal(startDadaoSwing(state, .1, 1), false);
   assert.ok(startDadaoSwing(state, .4, 0), 'even an exhausted soldier can swing');
   assert.equal(dadaoPhase(state, .5).phase, 'windup');

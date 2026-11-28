@@ -144,6 +144,61 @@ test('force renderer bakes the template corrective into its shared body banks', 
   geometry.dispose(); material.dispose();
 });
 
+test('battle warmup retains bounded blood variants while restoring the normal soldier materials', async () => {
+  await loadDadaoSurfaces(1, { async loadAsync() { return new THREE.Texture({ width: 1, height: 1 }); } });
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  const track = { duration: 1, times: [0, 1], positions: [0, 0, 0, 0, 0, 0], quaternions: [0, 0, 0, 1, 0, 0, 0, 1] };
+  const profile = createNativeGaitProfile(track), geometry = new THREE.BoxGeometry(.4, 1.7, .3);
+  const count = geometry.attributes.position.count, weights = new Float32Array(count * 4);
+  for (let index = 0; index < count; index++) weights[index * 4] = 1;
+  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(count * 4), 4));
+  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4));
+  const material = new THREE.MeshStandardMaterial(), alternate = new THREE.MeshStandardMaterial(), views = [];
+  function view() {
+    const root = new THREE.Group(), mesh = new THREE.SkinnedMesh(geometry, material), bone = new THREE.Bone();
+    const gun = new THREE.Group(); gun.userData.personalWeapon = true;
+    mesh.add(bone); mesh.bind(new THREE.Skeleton([bone])); root.add(mesh, gun);
+    let id = null;
+    const result = { root, mesh, motionProfile: profile, drawBatches: 1, createView: view, issue: null,
+      bind(value) { id = value; root.visible = false; }, get actorId() { return id; },
+      update(actor) { mesh.material = actor.material ?? material; root.position.copy(actor.position);
+        root.visible = true; root.updateMatrixWorld(true); } };
+    views.push(result); return result;
+  }
+  const force = await createNraForceRendererAsync(scene, camera, view(), 2, { lowMemory: true });
+  await force.prepare({ async compileAsync() {} });
+  const formation = { memberCount: 11 };
+  const actors = [0, 2].map(index => ({ id: `soldier-${index}`, index, formation, team: 'friendly',
+    position: new THREE.Vector3(index, 0, -5), nativeMotion: {} }));
+  const firstViews = force.prepareBattleViews(actors, 0, null), firstBlood = force.prepareBloodBattleViews();
+  const copies = views.slice(1).map(item => item.mesh.material);
+  assert.equal(copies.length, 2);
+  for (const copy of copies) {
+    assert.notEqual(copy, material);
+    assert.match(copy.customProgramCacheKey(), /:uniform-blood-v1$/);
+    const shader = { uniforms: {}, vertexShader: '#include <project_vertex>', fragmentShader: '#include <color_fragment>' };
+    copy.onBeforeCompile(shader);
+    assert.ok(shader.uniforms.bloodCenters.value.every(center => center.w === 0));
+  }
+  let disposed = 0;
+  copies[0].addEventListener('dispose', () => disposed++);
+  firstBlood(); firstViews();
+  assert.ok(views.slice(1).every(item => item.mesh.material === material));
+  const secondViews = force.prepareBattleViews(actors, 1, null), secondBlood = force.prepareBloodBattleViews();
+  assert.deepEqual(views.slice(1).map(item => item.mesh.material), copies);
+  assert.equal(disposed, 0);
+  secondBlood(); secondViews();
+  actors[0].material = alternate;
+  const changedViews = force.prepareBattleViews(actors, 2, null), changedBlood = force.prepareBloodBattleViews();
+  assert.equal(disposed, 1, 'a replaced source releases its old warmup material');
+  assert.notEqual(views[1].mesh.material, copies[0]);
+  changedBlood(); changedViews();
+  assert.equal(views[1].mesh.material, alternate);
+  assert.equal(views[2].mesh.material, material);
+  for (const mesh of force.root.children) if (mesh.isInstancedMesh) { mesh.geometry.dispose(); mesh.dispose(); }
+  geometry.dispose(); material.dispose(); alternate.dispose();
+});
+
 for (const team of ['enemy', 'friendly']) test(`phase-only selection and empty-batch visibility preserve ${team} body, weapon and flag instances across transitions and casualties`, async () => {
   if (team === 'friendly') await loadDadaoSurfaces(1, { async loadAsync() { return new THREE.Texture({ width: 1, height: 1 }); } });
   const moduleUrl = new URL('../src/nra-force-renderer.js', import.meta.url);

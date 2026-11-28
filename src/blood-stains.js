@@ -11,13 +11,52 @@ export function recordBloodStain(actor, hit, direction, time, boneFor) {
   const { bodyPart, hitZone } = hit.object.userData;
   const side = bodyPart.startsWith('Left-') ? 'Left' : bodyPart.startsWith('Right-') ? 'Right' : '';
   const bone = side ? side + limbBones[bodyPart.slice(side.length + 1)] : bodyBones[bodyPart];
+  recordBoneBloodStain(actor, hit.point, direction, time, bone, hitZone === 'torso' ? .19 : hitZone === 'head' ? .10 : .13, boneFor);
+}
+
+function recordBoneBloodStain(actor, point, direction, time, bone, size, boneFor) {
   const frame = boneFor(bone);
   const inverse = new THREE.Matrix4().copy(frame).invert();
-  const center = hit.point.clone().applyMatrix4(inverse);
+  const center = point.clone().applyMatrix4(inverse);
   const normal = direction.clone().negate().transformDirection(inverse);
   const marks = actor.bloodStains ??= [];
   if (marks.length === BODY_LIMIT) marks.shift();
-  marks.push({ bone, center, normal, time, size: hitZone === 'torso' ? .19 : hitZone === 'head' ? .10 : .13 });
+  marks.push({ bone, center, normal, time, size });
+}
+
+export function recordCivilianBloodStain(civilian, point, direction, time) {
+  const skin = civilian.civilianSkin;
+  if (!skin?.mesh || !point?.isVector3 || !direction?.isVector3 || direction.lengthSq() < 1e-8)
+    throw new RangeError('Civilian blood requires a skinned character and a nonzero impact direction');
+  civilian.updateWorldMatrix(true, true);
+  // SkinnedMesh refreshes its attached bind inverse in updateMatrixWorld, not updateWorldMatrix.
+  skin.mesh.updateMatrixWorld(true);
+  const travel = direction.clone().normalize(), reach = .8 * skin.profile.height + .15;
+  const ray = new THREE.Raycaster(point.clone().addScaledVector(travel, -reach), travel, 0, reach * 2);
+  const intersection = ray.intersectObject(skin.mesh)[0];
+  const surface = intersection?.point ?? point;
+  const indices = intersection?.face
+    ? [intersection.face.a, intersection.face.b, intersection.face.c]
+    : Array.from({ length: skin.mesh.geometry.attributes.position.count }, (_, index) => index);
+  const vertex = new THREE.Vector3(), closest = new THREE.Vector3();
+  let nearest = Infinity, vertexIndex = -1;
+  for (const index of indices) {
+    skin.mesh.getVertexPosition(index, vertex).applyMatrix4(skin.mesh.matrixWorld);
+    const distance = vertex.distanceToSquared(surface);
+    if (distance < nearest) { nearest = distance; vertexIndex = index; closest.copy(vertex); }
+  }
+  if (vertexIndex < 0) throw new Error('Civilian blood could not locate a skinned surface');
+  const jointIndices = skin.mesh.geometry.attributes.skinIndex, weights = skin.mesh.geometry.attributes.skinWeight;
+  let joint = 0;
+  for (let index = 1; index < 4; index++)
+    if (weights.getComponent(vertexIndex, index) > weights.getComponent(vertexIndex, joint)) joint = index;
+  const bone = skin.skeleton.bones[jointIndices.getComponent(vertexIndex, joint)];
+  if (!bone) throw new Error('Civilian blood surface has no owning bone');
+  const size = (bone.name === 'head' ? .10 : bone.name === 'torso' ? .19 : .13) * skin.profile.height;
+  const position = intersection?.point ?? closest;
+  recordBoneBloodStain(civilian.userData, position, travel, time, bone.name, size,
+    name => skin.joints[name].matrixWorld);
+  return position.clone();
 }
 
 function bloodSpread(age, seconds) {
@@ -29,10 +68,27 @@ export function createUniformBloodStains() {
   const normals = Array.from({ length: BODY_LIMIT }, () => new THREE.Vector3());
   const center = new THREE.Vector3();
   const uniforms = { bloodCenters: { value: centers }, bloodNormals: { value: normals } };
-  const materials = new Map(), bindings = [];
+  const materials = new Map(), versions = new Map(), bindings = [];
+  const restore = () => {
+    for (const { mesh, original } of bindings) mesh.material = original;
+    bindings.length = 0;
+  };
   const clone = source => {
     let copy = materials.get(source);
-    if (copy) return copy;
+    if (copy) {
+      if (versions.get(source) !== source.version) {
+        copy.copy(source);
+        copy.needsUpdate = true;
+        versions.set(source, source.version);
+      }
+      if (copy.transparent !== source.transparent) {
+        copy.transparent = source.transparent;
+        copy.needsUpdate = true;
+      }
+      copy.opacity = source.opacity;
+      copy.depthWrite = source.depthWrite;
+      return copy;
+    }
     copy = source.clone();
     copy.onBeforeCompile = function (shader, renderer) {
       source.onBeforeCompile.call(this, shader, renderer);
@@ -56,12 +112,15 @@ diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.39, 0.09, 0.1
     };
     copy.customProgramCacheKey = () => `${source.customProgramCacheKey()}:uniform-blood-v1`;
     materials.set(source, copy);
+    versions.set(source, source.version);
     return copy;
   };
   return {
-    restore() {
-      for (const { mesh, original } of bindings) mesh.material = original;
-      bindings.length = 0;
+    restore,
+    dispose() {
+      restore();
+      for (const material of materials.values()) material.dispose();
+      materials.clear(); versions.clear();
     },
     apply(root, marks, time, boneFor) {
       for (let i = 0; i < BODY_LIMIT; i++) {
@@ -80,10 +139,79 @@ diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.39, 0.09, 0.1
         mesh.material = Array.isArray(original) ? original.map(owned) : owned(original);
         bindings.push({ mesh, original });
       });
-      for (const [source, copy] of materials) if (!used.has(source)) { copy.dispose(); materials.delete(source); }
+      for (const [source, copy] of materials) if (!used.has(source)) {
+        copy.dispose(); materials.delete(source); versions.delete(source);
+      }
       return bindings.length ? marks.length : 0;
     },
   };
+}
+
+export function createCivilianBloodWarmup() {
+  const variants = [createUniformBloodStains(), createUniformBloodStains()];
+  return (civilians, scene, camera) => {
+    const people = civilians.filter(civilian => civilian.parent === scene).slice(0, variants.length);
+    if (people.length !== variants.length) throw new Error('Civilian blood preparation requires two scene characters');
+    const position = camera.position.clone().addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 5);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+    const prepared = [];
+    const restore = () => {
+      for (const { person, skin, stains, visible, position, material, frustumCulled } of prepared) {
+        stains.restore();
+        person.visible = visible; person.position.copy(position);
+        skin.mesh.material = material; skin.mesh.frustumCulled = frustumCulled;
+        person.updateWorldMatrix(true, true);
+      }
+    };
+    try {
+      for (const [index, person] of people.entries()) {
+        const skin = person.civilianSkin, stains = variants[index];
+        const surface = index ? 'simple' : 'detailed';
+        if (!skin?.mesh || !skin.materials?.[surface]?.isMaterial)
+          throw new Error(`Civilian blood preparation requires the ${surface} material`);
+        prepared.push({ person, skin, stains, visible: person.visible, position: person.position.clone(),
+          material: skin.mesh.material, frustumCulled: skin.mesh.frustumCulled });
+        person.visible = true;
+        person.position.copy(position).addScaledVector(right, (index - .5) * .8);
+        person.position.y -= 1;
+        skin.mesh.material = skin.materials[surface];
+        skin.mesh.frustumCulled = false;
+        person.updateWorldMatrix(true, true);
+        stains.apply(person, [], 0, () => { throw new Error('Empty blood preparation cannot sample bones'); });
+      }
+    } catch (error) {
+      restore();
+      throw error;
+    }
+    return restore;
+  };
+}
+
+export function prepareCivilianBloodStains(civilians, time, onError) {
+  const prepared = [];
+  for (const civilian of civilians) {
+    const skin = civilian.civilianSkin, marks = civilian.userData.bloodStains;
+    if (!civilian.visible || !civilian.parent || !marks?.length || skin.bloodFailed) continue;
+    const stains = skin.blood ??= createUniformBloodStains();
+    try {
+      civilian.updateWorldMatrix(true, true);
+      stains.apply(civilian, marks, time, name => skin.joints[name].matrixWorld);
+      prepared.push(stains);
+    } catch (error) {
+      stains.dispose();
+      skin.blood = null;
+      skin.bloodFailed = true;
+      onError(error);
+    }
+  }
+  return () => { for (const stains of prepared) stains.restore(); };
+}
+
+export function clearCivilianBloodStains(civilian) {
+  civilian.civilianSkin.blood?.dispose();
+  delete civilian.civilianSkin.blood;
+  delete civilian.civilianSkin.bloodFailed;
+  delete civilian.userData.bloodStains;
 }
 
 function groundTexture() {

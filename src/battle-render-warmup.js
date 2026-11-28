@@ -1,14 +1,15 @@
 import { yieldStartupTask } from './startup-work.js';
 
 export async function warmBattleRendering({ renderer, scene, camera, update,
-  prepareViews = () => () => {}, yieldTask = yieldStartupTask, onProgress = () => {} }) {
+  prepareViews = () => () => {}, prepareBloodViews = () => null,
+  yieldTask = yieldStartupTask, onProgress = () => {} }) {
   const rotation = camera.quaternion.clone(), gl = renderer.getContext();
   const originalTarget = renderer.getRenderTarget();
   const started = performance.now();
   let draws = 0;
   try {
     renderer.setRenderTarget(null);
-    for (const angle of [0, Math.PI / 2, Math.PI, -Math.PI / 2, 0]) {
+    for (const [index, angle] of [0, Math.PI / 2, Math.PI, -Math.PI / 2, 0].entries()) {
       await yieldTask();
       camera.quaternion.copy(rotation); camera.rotateY(angle); camera.updateMatrixWorld(true);
       update();
@@ -16,6 +17,14 @@ export async function warmBattleRendering({ renderer, scene, camera, update,
       try {
         await renderer.compileAsync(scene, camera);
         renderer.render(scene, camera); draws++;
+        const restoreBlood = index === 0 ? prepareBloodViews() : null;
+        if (restoreBlood) {
+          try {
+            await yieldTask();
+            await renderer.compileAsync(scene, camera);
+            renderer.render(scene, camera); draws++;
+          } finally { restoreBlood(); }
+        }
         const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
         if (!sync) throw new Error('Unable to synchronize battle render preparation');
         gl.flush();
@@ -30,7 +39,7 @@ export async function warmBattleRendering({ renderer, scene, camera, update,
           }
         } finally { gl.deleteSync(sync); }
       } finally { restore(); }
-      onProgress(draws / 5);
+      onProgress((index + 1) / 5);
     }
     return { draws, milliseconds: performance.now() - started };
   } finally {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TYPES, circleBlocked, canDeploySquad } from '../src/core.js';
-import { makeBaseSpawns } from '../src/spawns.js';
+import { makeBaseSpawns, groundSpawnCandidates, SPAWN_RULES } from '../src/spawns.js';
 import { makeTownLayout } from '../src/town-layout.js';
 import { BATTLE_RULES, battleRoster, nanjingBattleRoster, stagingSpawns, formationPositions, validateRoster, armySummary, FormationPlacementError, reinforcementDue, battleSpawn, holdDestination, infantryLoadout, sectionOffset } from '../src/battle-roster.js';
 
@@ -103,6 +103,95 @@ test('blocked staging fails explicitly instead of reducing the member count', ()
     [{ minX: -40, maxX: 40, minZ: -40, maxZ: 40 }]), FormationPlacementError);
   assert.throws(() => formationPositions({ id: 'hostile', x: 0, z: 0 }, 30, [], [],
     [{ x: 0, z: 0, health: 100 }]), FormationPlacementError);
+});
+
+test('ordered placement matches the previous collision-first algorithm across floors, danger and occupied positions', () => {
+  function previous(point, count, obstacles, occupied, hostiles) {
+    let candidates = [];
+    if (point.layout === 'wall' || point.layout === 'cave') {
+      const columns = point.layout === 'wall' ? 2 : 3;
+      if (point.layout === 'wall' && point.formationZones?.length) {
+        for (const zone of point.formationZones) {
+          const rows = Math.floor((zone.maxZ - zone.minZ - .96) / 1.4) + 1;
+          const firstZ = zone.minZ + ((zone.maxZ - zone.minZ) - (rows - 1) * 1.4) / 2;
+          for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) {
+            const x = point.x + (column - (columns - 1) / 2) * 1.4, z = firstZ + row * 1.4;
+            candidates.push({ x, z, score: (x - point.x) ** 2 + (z - point.z) ** 2 });
+          }
+        }
+      } else {
+        const rows = Math.ceil(count / columns);
+        for (let index = 0; index < count; index++) {
+          const column = index % columns, row = Math.floor(index / columns);
+          const across = (column - (columns - 1) / 2) * 1.4, along = (row - (rows - 1) / 2) * 1.4;
+          candidates.push({ x: point.x + (point.formationAxis === 'x' ? along : across),
+            z: point.z + (point.formationAxis === 'x' ? across : along), score: column * column + row * row });
+        }
+      }
+    } else candidates = groundSpawnCandidates(point);
+    const feetY = point.altitude ?? 0;
+    const clearance = point.permanent || point.allowNearbyEnemies ? 1.25 : SPAWN_RULES.enemyBlockRadius;
+    candidates = candidates.filter(candidate => {
+      if (point.deploymentZone && (candidate.x < point.deploymentZone.minX || candidate.x > point.deploymentZone.maxX ||
+        candidate.z < point.deploymentZone.minZ || candidate.z > point.deploymentZone.maxZ)) return false;
+      return !circleBlocked(candidate.x, candidate.z, .48, obstacles, feetY) && !hostiles.some(actor =>
+        actor.health > 0 && Math.abs((actor.position?.y ?? actor.altitude ?? 0) - feetY) < 4 &&
+        Math.hypot((actor.position?.x ?? actor.x) - candidate.x, (actor.position?.z ?? actor.z) - candidate.z) < clearance);
+    });
+    if (point.allowNearbyEnemies) {
+      const nearby = hostiles.filter(actor => actor.health > 0 &&
+        Math.abs((actor.position?.y ?? actor.altitude ?? 0) - feetY) < 4);
+      for (const candidate of candidates) {
+        let nearest = Infinity;
+        for (const actor of nearby) nearest = Math.min(nearest,
+          Math.hypot((actor.position?.x ?? actor.x) - candidate.x, (actor.position?.z ?? actor.z) - candidate.z));
+        candidate.danger = Math.max(0, SPAWN_RULES.enemyBlockRadius - nearest);
+      }
+    }
+    candidates.sort((a, b) => (a.danger ?? 0) - (b.danger ?? 0) || a.score - b.score || a.z - b.z || a.x - b.x);
+    const placed = [];
+    for (const candidate of candidates) {
+      if ([...occupied, ...placed].some(other => Math.abs((other.y ?? feetY) - feetY) < 1.75 &&
+        Math.hypot(candidate.x - other.x, candidate.z - other.z) < 1.25)) continue;
+      placed.push({ x: candidate.x, z: candidate.z });
+      if (placed.length === count) return placed;
+    }
+    throw new FormationPlacementError('blocked');
+  }
+  let seed = 1938, successes = 0, failures = 0;
+  const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
+  const offset = () => (random() - .5) * 26;
+  const outcome = run => {
+    try { successes++; return run(); }
+    catch (error) {
+      successes--;
+      if (!(error instanceof FormationPlacementError)) throw error;
+      failures++; return 'blocked';
+    }
+  };
+  for (let scenario = 0; scenario < 100; scenario++) {
+    const x = scenario % 11 === 0 ? 103 : 0, z = 0, altitude = scenario % 3 === 0 ? 6 : 0;
+    const point = { id: `placement-${scenario}`, x, z, altitude,
+      permanent: scenario % 4 === 0, allowNearbyEnemies: scenario % 5 === 0 };
+    if (scenario % 4 === 1) point.layout = 'cave';
+    if (scenario % 4 === 2) { point.layout = 'wall'; point.formationAxis = 'x'; }
+    if (scenario % 4 === 3) {
+      point.layout = 'wall'; point.formationZones = [{ minZ: -8, maxZ: 8 }, { minZ: 10, maxZ: 15 }];
+    }
+    if (scenario % 7 === 0) point.deploymentZone = { minX: x - 8, maxX: x + 8, minZ: -8, maxZ: 8 };
+    const obstacles = Array.from({ length: 10 }, () => {
+      const cx = x + offset(), cz = offset(), bottom = random() < .5 ? 0 : 6;
+      return { minX: cx - .5, maxX: cx + .5, minZ: cz - .5, maxZ: cz + .5, minY: bottom, height: bottom + 2 };
+    });
+    const occupied = Array.from({ length: 6 }, () => ({ x: x + offset(), z: offset(), y: random() < .5 ? altitude : altitude + 4 }));
+    const hostiles = Array.from({ length: 6 }, (_, index) => {
+      const position = { x: x + offset(), z: offset(), y: random() < .5 ? altitude : altitude + 5 };
+      return index % 2 ? { ...position, altitude: position.y, health: index === 1 ? 0 : 100 } : { position, health: 100 };
+    });
+    const args = [point, 11, obstacles, occupied, hostiles];
+    assert.deepEqual(outcome(() => formationPositions(...args)), outcome(() => previous(...args)), point.id);
+  }
+  assert.ok(successes > 0 && failures > 0);
 });
 test('army counters derive from living members, not roster labels or desired counts', () => {
   const roster = battleRoster();

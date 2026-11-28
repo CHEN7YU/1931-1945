@@ -820,6 +820,21 @@ function* createNraForceRendererWork(scene, camera, template, capacity, { team, 
         for (const restore of restoreViews) restore();
       };
     },
+    prepareBloodBattleViews() {
+      const prepared = [];
+      try {
+        for (const slot of slots.slice(0, 2)) {
+          if (!slot.view.root.visible) continue;
+          const stains = slot.bloodWarmup ??= createUniformBloodStains();
+          prepared.push(stains);
+          stains.apply(slot.view.root, [], 0, () => { throw new Error('Empty blood preparation cannot sample bones'); });
+        }
+      } catch (error) {
+        for (const stains of prepared) stains.restore();
+        throw error;
+      }
+      return () => { for (const stains of prepared) stains.restore(); };
+    },
     casualtyBounds(variant, retainGun) {
       const shape = casualtyShapes[variant * 2 + Number(retainGun)];
       if (!shape) throw new RangeError('Casualty bank does not exist');

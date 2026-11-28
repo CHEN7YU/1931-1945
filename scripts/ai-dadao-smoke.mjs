@@ -14,6 +14,12 @@ try {
   const url = new URL(process.env.GAME_URL ?? 'http://127.0.0.1:5187');
   url.searchParams.set('benchmark', 'duel'); url.searchParams.set('seed', '1938');
   url.searchParams.set('resources', 'low-memory');
+  await page.route('**/src/main.js*', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: await response.text() + `
+      window.__dadaoBloodAt = id => (corpses.get(id)?.bloodStains ?? []).map(mark => ({ bone: mark.bone, time: mark.time }));
+    ` });
+  });
   await page.route('**/__ai-dadao-model-check', route => route.fulfill({ contentType: 'text/html',
     body: '<html><body></body></html>' }));
   await page.goto(new URL('/__ai-dadao-model-check', url).href);
@@ -133,6 +139,11 @@ try {
       assert.ok(damage.amount > 0 && damage.amount <= 100);
       assert.ok(sample.events.history.some(event => event.type === 'casualty' &&
         event.target.id === damage.target.id && event.source.weaponId === damage.source.weaponId));
+      assert.ok(sample.events.history.some(event => event.type === 'impact' && event.flesh &&
+        event.source.weaponId === damage.source.weaponId), 'the actual allied strike emits a flesh impact');
+      const stains = await page.evaluate(id => window.__dadaoBloodAt(id), damage.target.id);
+      assert.ok(stains.some(mark => mark.bone && mark.time === damage.time),
+        'the casualty retains a bone-attached stain from this actual allied strike');
       if (directory) await page.screenshot({ path: join(directory, 'allied-dadao-hit.png') });
       if (charged) break;
     }

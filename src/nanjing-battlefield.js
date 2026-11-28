@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { createCivilianCharacterFactory } from './civilian-character.js';
+import { clearCivilianBloodStains } from './blood-stains.js';
 import { resetCivilianStreetLife } from './civilian-street-life.js';
 import { placeRefugeeRestGroups, resetCivilianFlight } from './civilian-refugees.js';
 import { circleBlocked, createNavigator, setMapBounds } from './core.js';
@@ -2718,6 +2719,7 @@ export function makeNanjingBattlefield(scene, surface) {
       civilianQueue.length = 0;
       resetCivilianFlight(civilianFlight);
       for (const civilian of civilians) {
+        clearCivilianBloodStains(civilian);
         restoreFerryPassenger(civilian);
         civilian.removeFromParent();
         scene.add(civilian);

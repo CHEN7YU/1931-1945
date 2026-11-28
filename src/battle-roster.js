@@ -125,35 +125,28 @@ export function formationPositions(point, count, obstacles, occupied = [], hosti
     candidates.push(...groundSpawnCandidates(point));
   }
   const feetY = point.altitude ?? 0;
-  const clearCandidates = candidates.filter(candidate => {
-    if (point.deploymentZone && (candidate.x < point.deploymentZone.minX || candidate.x > point.deploymentZone.maxX ||
-      candidate.z < point.deploymentZone.minZ || candidate.z > point.deploymentZone.maxZ)) return false;
-    return (
-    !circleBlocked(candidate.x, candidate.z, .48, obstacles, feetY) &&
-    !hostiles.some(actor => {
-      const x = actor.position?.x ?? actor.x, z = actor.position?.z ?? actor.z;
-      return actor.health > 0 && Math.abs((actor.position?.y ?? actor.altitude ?? 0) - feetY) < 4 &&
-        Math.hypot(x - candidate.x, z - candidate.z) < hostileClearance;
-    }));
-  });
-  candidates.length = 0;
-  candidates.push(...clearCandidates);
+  const nearbyHostiles = hostiles.filter(actor => actor.health > 0 &&
+    Math.abs((actor.position?.y ?? actor.altitude ?? 0) - feetY) < 4);
+  const allowed = point.deploymentZone ? candidates.filter(candidate =>
+    !(candidate.x < point.deploymentZone.minX || candidate.x > point.deploymentZone.maxX ||
+      candidate.z < point.deploymentZone.minZ || candidate.z > point.deploymentZone.maxZ)) : candidates;
   if (point.allowNearbyEnemies) {
-    const nearbyHostiles = hostiles.filter(actor => actor.health > 0 &&
-      Math.abs((actor.position?.y ?? actor.altitude ?? 0) - feetY) < 4);
-    for (const candidate of candidates) {
+    for (const candidate of allowed) {
       let nearest = Infinity;
       for (const actor of nearbyHostiles) nearest = Math.min(nearest,
         Math.hypot((actor.position?.x ?? actor.x) - candidate.x, (actor.position?.z ?? actor.z) - candidate.z));
       candidate.danger = Math.max(0, SPAWN_RULES.enemyBlockRadius - nearest);
     }
   }
-  candidates.sort((a, b) => (a.danger ?? 0) - (b.danger ?? 0) || a.score - b.score || a.z - b.z || a.x - b.x);
+  allowed.sort((a, b) => (a.danger ?? 0) - (b.danger ?? 0) || a.score - b.score || a.z - b.z || a.x - b.x);
   const placed = [];
-  for (const point of candidates) {
+  for (const candidate of allowed) {
     if ([...occupied, ...placed].some(other => Math.abs((other.y ?? feetY) - feetY) < 1.75 &&
-      Math.hypot(point.x - other.x, point.z - other.z) < 1.25)) continue;
-    placed.push({ x: point.x, z: point.z });
+      Math.hypot(candidate.x - other.x, candidate.z - other.z) < 1.25)) continue;
+    if (circleBlocked(candidate.x, candidate.z, .48, obstacles, feetY) ||
+      nearbyHostiles.some(actor => Math.hypot((actor.position?.x ?? actor.x) - candidate.x,
+        (actor.position?.z ?? actor.z) - candidate.z) < hostileClearance)) continue;
+    placed.push({ x: candidate.x, z: candidate.z });
     if (placed.length === count) return placed;
   }
   throw new FormationPlacementError(`集结区 ${point.id} 无法安全容纳 ${count} 人；未凭空缩减兵力`);

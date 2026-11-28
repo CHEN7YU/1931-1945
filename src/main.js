@@ -57,7 +57,8 @@ import { createQualitySettings, QUALITY_EFFECTS } from './quality.js';
 import { canWeaponDamageTarget, canRiflemanTrackTarget, damageForTarget, rifleArmorResponse, rifleAIFireDelay, rifleAIHitChance } from './combat-targets.js';
 import { createDaylight, configureSunShadow } from './lighting.js';
 import { createCombatEffects, captureImpact } from './combat-effects.js';
-import { createGroundBloodStains, recordBloodStain } from './blood-stains.js';
+import { createGroundBloodStains, recordBloodStain, recordCivilianBloodStain,
+  createCivilianBloodWarmup, prepareCivilianBloodStains, clearCivilianBloodStains } from './blood-stains.js';
 import { createTracerPool } from './tracer-pool.js';
 import { BATTLE_RULES, AIRCRAFT_SQUAD_SIZE, battleRoster, nanjingBattleRoster, stagingSpawns, formationPositions, validateRoster, armySummary, sectionOffset, holdDestination, isVehicleUnit, FormationPlacementError, reinforcementDue, battleSpawn, infantryEquipment } from './battle-roster.js';
 import { SpatialGrid, obstacleLookup } from './spatial.js';
@@ -792,6 +793,7 @@ const daylight = createDaylight(scene, sun, hemisphere, scene.fog);
 const combatEffects = createCombatEffects(scene, camera, world.groundHeight, (x, z) => !world.isDeepWater?.(x, z));
 const groundBlood = createGroundBloodStains(scene, (x, z, y) => world.walkHeight(x, z, y),
   (x, z) => !world.isDeepWater?.(x, z));
+const prepareCivilianBloodWarmup = nanjingCampaignMode ? createCivilianBloodWarmup() : null;
 const grenadeRenderer = createGrenadeRenderer(scene, camera, nraCharacter?.createGrenadeHand);
 const weaponHands = nraCharacter ? createWeaponHands(nraCharacter.createWeaponHand) : null;
 const supportViewHands = nraCharacter ? createSupportViewHands(nraCharacter.createWeaponHand, {
@@ -1751,8 +1753,6 @@ function presentControlEvents() {
       refreshWeaponVisibility();
       resetPersonalCombatFeedback();
       toast('已接管存活队员 · 生命与弹药保持原状');
-    } else if (event.type === 'weapon.reload-requested') {
-      toast(event.queued ? '拉栓后装填 · 动作与成员状态保留' : '正在装填…', event.duration);
     } else if (event.type === 'weapon.mechanical') {
       mechanicalSound(event);
     } else if (event.type === 'equipment.changed') updateControlHelp();
@@ -2246,6 +2246,19 @@ async function prepareBattleRendering() {
           .map(force => force.prepareBattleViews(allForces, time, entities.control.soldierId));
         restores.push(combatEffects.prepareBattleViews());
         return () => { for (const restore of restores) restore(); };
+      },
+      prepareBloodViews: () => {
+        if (!graphics.snapshot.effects.hitParticles) return null;
+        const restores = [];
+        try {
+          if (nraCharacter) restores.push(nraCharacter.prepareBloodBattleViews());
+          if (ijaCharacter) restores.push(ijaCharacter.prepareBloodBattleViews());
+          if (prepareCivilianBloodWarmup) restores.push(prepareCivilianBloodWarmup(world.civilians, scene, camera));
+          return () => { for (const restore of restores.reverse()) restore(); };
+        } catch (error) {
+          for (const restore of restores.reverse()) restore();
+          throw error;
+        }
       },
       onProgress: progress => setLoadingProgress(90 + Math.floor(progress * 10), '正在准备战场画面…') });
     frameWork.reset(); adaptiveAI.reset(); automaticQuality.leaveBattle();
@@ -2887,14 +2900,15 @@ function swingDadao() {
 }
 
 function updatePlayerDadao(actor) {
-  advanceDadao(actor.dadao, time);
+  actor.dadao.pose = advanceDadao(actor.dadao, time);
   const origin = camera.position.clone(); origin.y -= .32;
   const forward = camera.getWorldDirection(new THREE.Vector3());
   const target = selectDadaoTarget(actor.dadao, time, actor, origin, forward, allForces, targetAimPoint,
     (from, to) => hasLine(from, to, DADAO.reach + 1));
   if (!target) return;
   actor.dadao.connected = true; actor.dadao.hits++;
-  hurt(target, DADAO.damage, captureAttackSource(entities, actor, actor.dadao), 'dadao');
+  hurt(target, DADAO.damage, captureAttackSource(entities, actor, actor.dadao), 'dadao',
+    null, null, null, null, origin);
 }
 
 function updateConstruction(dt, fireRequested = held.primary) {
@@ -3334,7 +3348,7 @@ function reload() {
   if (unit.type === 'infantry') {
     if (toolEquipped) { toast('先按 1 收起工具再装填步枪'); return; }
     const reason = currentWeaponRestriction('reload');
-    if (reason) { toast(reason.text); return; }
+    if (reason) { if (reason.code !== 'reload') toast(reason.text); return; }
     if (reloadRifle(allies[current].rifle)) emitControlEvent('weapon.reload-requested', {
       weaponId: allies[current].rifle.id, duration: rifleReloadSeconds(allies[current].rifle), queued: allies[current].rifle.action === 'cycle' });
     syncRifleUnit();
@@ -3342,7 +3356,7 @@ function reload() {
   }
   if (unit.reloadUntil || unit.ammo === TYPES[unit.type].magazine) {
     const reason = currentWeaponRestriction('reload');
-    if (reason) toast(reason.text);
+    if (reason && reason.code !== 'reload') toast(reason.text);
     return;
   }
   unit.reloadUntil = time + TYPES[unit.type].reload;
@@ -3395,7 +3409,25 @@ function acceptedWeaponDamage(weaponKind, targetKind, amount, hitZone = null) {
   return damage;
 }
 
-function hurt(actor, damage, source, weaponKind = 'rifle', hitZone = null, hitDirection = null, blastOrigin = null, bulletHit = null) {
+function meleeBloodHit(actor, origin) {
+  const torso = soldierHits.sync(actor, time).children.find(part => part.userData.bodyPart === 'torso');
+  if (!torso) throw new Error('Melee blood requires a torso proxy');
+  const travel = torso.getWorldPosition(new THREE.Vector3()).sub(origin).normalize();
+  if (travel.lengthSq() < 1e-8) throw new Error('Melee blood requires a nonzero impact direction');
+  bodyRay.set(origin, travel); bodyRay.near = 0; bodyRay.far = Infinity;
+  const hit = bodyRay.intersectObject(torso)[0];
+  if (!hit) throw new Error('Melee blood could not sample the struck torso');
+  return { hit, travel };
+}
+
+function recoverBloodEffect(error, component) {
+  recordRecoveredFailure(error instanceof Error ? error : new Error(String(error)), {
+    ...readFailureContext(), stage: 'battle', details: { component, recovery: 'skip-effect' },
+  });
+}
+
+function hurt(actor, damage, source, weaponKind = 'rifle', hitZone = null, hitDirection = null, blastOrigin = null,
+  bulletHit = null, meleeOrigin = null) {
   if (finalBoardingDamageHeld(nanjingCampaign, time, source, actor)) return;
   if (sihangCampaignMode && sihangCampaign.outcome) return;
   if (sihangCampaignMode && source?.team === 'enemy' && !sihangEnemyTargetAllowed(actor)) return;
@@ -3407,9 +3439,19 @@ function hurt(actor, damage, source, weaponKind = 'rifle', hitZone = null, hitDi
     damageVehicle(transport, damage, source, weaponKind);
     return;
   }
-  if (bulletHit && actor.nativeMotion) {
-    const character = actor.friendly ? nraCharacter : ijaCharacter;
-    recordBloodStain(actor, bulletHit, hitDirection, time, name => character.sampleBloodBone(actor, time, name));
+  if (meleeOrigin || bulletHit && actor.nativeMotion) {
+    try {
+      const sample = meleeOrigin ? meleeBloodHit(actor, meleeOrigin) : { hit: bulletHit, travel: hitDirection };
+      if (actor.nativeMotion) {
+        const character = actor.friendly ? nraCharacter : ijaCharacter;
+        recordBloodStain(actor, sample.hit, sample.travel, time, name => character.sampleBloodBone(actor, time, name));
+      }
+      if (meleeOrigin) combatEvents.publish('impact', {
+        position: sample.hit.point, kind: null, flesh: true, direction: sample.travel, source,
+      }, time);
+    } catch (error) {
+      recoverBloodEffect(error, 'soldier-blood');
+    }
   }
   const previous = actor.health;
   if (source?.team === 'enemy') activateSihangWaveCover(actor);
@@ -4213,7 +4255,7 @@ function fireAutomaticShot(transport, shot, source, start, yaw, pitch, aircraft 
   combatSounds.push({ id: ++soundSerial, friendly, x: start.x, y: start.y, z: start.z, time, radius: 40 });
   if (combatSounds.length > 32) combatSounds.shift();
   if (civilianHit) {
-    applyCivilianDamage(civilianHit.civilian, settings.damage, source);
+    applyCivilianDamage(civilianHit.civilian, settings.damage, source, { point: end, direction: travel });
     combatEvents.publish('impact', { position: end, kind: null, flesh: true, direction: travel, source }, time);
     return;
   }
@@ -5706,9 +5748,12 @@ function tryAIMelee(actor, target, dt) {
   tactics.mode = `${kind}-${state.mode}`;
   if (action.hit) {
     const source = captureAttackSource(entities, actor, sword ? actor.dadao : actor.rifle);
-    if (target.civilian) applyCivilianDamage(target.civilian, sword ? DADAO.damage : BAYONET.damage,
-      { ...source, weaponClass: kind });
-    else hurt(target, sword ? DADAO.damage : BAYONET.damage, source, kind);
+    if (target.civilian) {
+      const aim = targetAimPoint(target), point = new THREE.Vector3(aim.x, aim.y, aim.z);
+      applyCivilianDamage(target.civilian, sword ? DADAO.damage : BAYONET.damage,
+        { ...source, weaponClass: kind }, { point, direction: point.clone().sub(origin), melee: true });
+    } else if (sword) hurt(target, DADAO.damage, source, kind, null, null, null, null, origin);
+    else hurt(target, BAYONET.damage, source, kind);
   }
   if (state.mode !== 'charge' || !steering || !turn.mayMove || !postureReady(actor)) return true;
   const obstacles = movementObstacles(position.x, position.z);
@@ -8052,17 +8097,29 @@ function pursueNanjingCivilian(actor, civilian, dt) {
   return true;
 }
 
-function applyCivilianDamage(civilian, damage, source) {
+function applyCivilianDamage(civilian, damage, source, impact = null) {
   if (source.team === 'enemy' && finalBoardingFireHeld(nanjingCampaign, time)) return;
   const data = civilian.userData;
   if (data.dead || source.team !== 'enemy') return;
   data.health = Math.max(0, (data.health ?? 100) - damage);
+  if (impact && damage > 0) {
+    try {
+      const position = recordCivilianBloodStain(civilian, impact.point, impact.direction, time);
+      if (impact.melee) combatEvents.publish('impact', {
+        position, kind: null, flesh: true, direction: impact.direction, source,
+      }, time);
+    } catch (error) {
+      recoverBloodEffect(error, 'civilian-blood');
+    }
+  }
   if(source.weaponClass==='plane')nanjingCampaign.civilianAircraftHits=(nanjingCampaign.civilianAircraftHits??0)+1;
   civilianCombatTime=null;
   if (data.health > 0) { data.panicked = true; return; }
   data.dead = true; data.deadAt = time; data.casualtySource = source.soldierId;
   const corpseId = `civilian-${data.civilianId}`;
-  civilianCorpses.set(corpseId, { id: corpseId, health: 0, casualty: { time }, civilian });
+  const corpse = { id: corpseId, health: 0, casualty: { time, duration: 0 }, civilian,
+    bloodStains: data.bloodStains, position: civilian.position, tactics: {} };
+  civilianCorpses.set(corpseId, corpse);
   const ferry=world.ferries.find(ferry=>ferry.userData.passengers.includes(civilian));
   if(ferry){
     const boat=nanjingCampaign.boats[ferry.userData.ferryId];
@@ -8088,6 +8145,7 @@ function applyCivilianDamage(civilian, damage, source) {
     civilian.visible = false;
   civilian.rotation.z = data.civilianId % 2 ? 1.4 : -1.4;
   civilian.position.y += .12;
+  if (civilian.visible && !ferry) groundBlood.queue(corpse);
 }
 
 function updateNanjingCivilians(dt) {
@@ -8940,8 +8998,7 @@ function updateHUD() {
   const reason = currentWeaponRestriction(held.primary ? 'fire' : 'aim');
   const transport = occupiedVehicle(entities, allies[current]);
   const actionStatus = $('action-status');
-  actionStatus.hidden = !reason || transport?.type === 'tank' && reason.code === 'reload' ||
-    !(held.primary || held.aiming || reason.code === 'reload');
+  actionStatus.hidden = !reason || reason.code === 'reload' || !(held.primary || held.aiming);
   actionStatus.textContent = actionStatus.hidden ? '' : reason.text;
   actionStatus.dataset.reason = actionStatus.hidden ? '' : reason.code;
   const tank = transport?.type === 'tank' ? transport : null;
@@ -9117,16 +9174,16 @@ function updateHUD() {
   $('timer').textContent = timedDefense
     ? `${String(Math.floor(clockTime / 60)).padStart(2, '0')}:${String(Math.floor(clockTime % 60)).padStart(2, '0')}`
     : '--:--';
-  $('ammo').textContent = toolEquipped ? String(allies[current].engineer?.kits ?? allies[current].mortar.ammo) : dadaoEquipped ? '近战' : grenadeEquipped ? String(selectedThrowable === 'explosive-pack' ? allies[current].grenades.packs : allies[current].grenades.ammo) : unit.reloadUntil ? '装填' : String(unit.ammo);
+  $('ammo').textContent = toolEquipped ? String(allies[current].engineer?.kits ?? allies[current].mortar.ammo) : dadaoEquipped ? '近战' : grenadeEquipped ? String(selectedThrowable === 'explosive-pack' ? allies[current].grenades.packs : allies[current].grenades.ammo) : String(unit.ammo);
   $('ammo-max').textContent = toolEquipped ? `/ ${allies[current].engineer ? ENGINEER.kits : MORTAR.ammo}` : dadaoEquipped ? '3 · 大刀' : `/ ${grenadeEquipped ? GRENADE.count : unit.type === 'infantry' ? infantryWeaponProfile(allies[current].rifle).magazine : TYPES[unit.type].magazine}`;
   const fixed = emplacements.get(actor.emplacementId);
   if (fixed) {
-    $('ammo').textContent = fixed.weapon.reloadUntil ? '装填' : fixed.overheated ? '过热' : String(fixed.weapon.ammo);
+    $('ammo').textContent = fixed.overheated ? '过热' : String(fixed.weapon.ammo);
     $('ammo-max').textContent = `/ 备用 ${fixed.weapon.reserve}${fixed.profile === 'maxim24' ? ` · 热量 ${Math.round(fixed.heat * 100)}%` : ''}`;
     if(fixed.profile==='bofors75')$('weapon-name').textContent=`${fixed.weapon.settings.name} · ${fixed.position==='march'?'行军位 · 1炮手':'炮手位 · 2行军'}`;
     $('weapon-name').textContent = EMPLACEMENT_PROFILES[fixed.profile].name;
   }
-  $('ammo').style.fontSize = dadaoEquipped || !grenadeEquipped && unit.reloadUntil ? '25px' : '';
+  $('ammo').style.fontSize = dadaoEquipped ? '25px' : '';
   const health = occupiedVehicle(entities, allies[current])?.health ?? allies[current].health;
   $('health-fill').style.width = `${health / TYPES[unit.type].health * 100}%`;
   $('health-text').textContent = deathTransfer.active ? ''
@@ -9376,6 +9433,8 @@ function cleanupBattleCorpses() {
       if (visibleCutoffCorpses.has(actor)) continue;
       if (actor.civilian) {
         actor.civilian.visible = false; civilianCorpses.delete(actor.id);
+        actor.corpseRemoved = true; groundBlood.forget(actor);
+        clearCivilianBloodStains(actor.civilian);
       } else {
         actor.corpseRemoved = true; corpses.delete(actor.id); clearActors([actor]);
       }
@@ -9539,7 +9598,8 @@ function tickFrame(now) {
   const effectsStarted = benchmark ? performance.now() : 0;
   performanceDiagnostics.measure('effects', () => {
     groundBlood.update(time, graphics.snapshot.effects.hitParticles,
-      actor => (actor.friendly ? nraCharacter : ijaCharacter).sampleAnatomy(actor, time).Spine);
+      actor => actor.civilian ? actor.civilian.civilianSkin.joints.torso.getWorldPosition(new THREE.Vector3())
+        : (actor.friendly ? nraCharacter : ijaCharacter).sampleAnatomy(actor, time).Spine);
     combatEffects.render(time, entities.vehicles.values());
   });
   if (benchmark) telemetry.add('effectsMs', performance.now() - effectsStarted);
@@ -9550,7 +9610,11 @@ function tickFrame(now) {
   if (isolationMode === 'no-draw') renderer.info.reset();
   else performanceDiagnostics.measure('render', () => frameWork.measureRender(() => {
     graphics.beginFrame();
-    renderer.render(scene, camera);
+    const restoreCivilianBlood = nanjingCampaignMode && graphics.snapshot.effects.hitParticles
+      ? prepareCivilianBloodStains(world.civilians, time, error => recoverBloodEffect(error, 'civilian-blood-render'))
+      : null;
+    try { renderer.render(scene, camera); }
+    finally { restoreCivilianBlood?.(); }
   }));
   camera.position.copy(unshakenPosition); camera.quaternion.copy(unshakenRotation); camera.updateMatrixWorld(true);
   const renderEnded = benchmark ? performance.now() : 0;
@@ -9938,7 +10002,7 @@ function performControlCommand(command) {
     else {
       playerInput.pressFire();
       const reason = currentWeaponRestriction('fire');
-      if (reason) toast(reason.text, 1.5);
+      if (reason && reason.code !== 'reload') toast(reason.text, 1.5);
     }
   }
   else if (action === 'pressAim') {
@@ -10143,7 +10207,10 @@ if (queryDiagnostics) {
 Object.defineProperty(window, '__battle', { get: () => ({
   bloodStains: { ground: groundBlood.snapshot, uniform: [
     ...(nraCharacter?.counts.bloodStains ?? []), ...(ijaCharacter?.counts.bloodStains ?? []),
-  ] },
+  ], civilians: (world.civilians ?? []).filter(civilian => civilian.userData.bloodStains?.length).map(civilian => ({
+    id: `civilian-${civilian.userData.civilianId}`, count: civilian.userData.bloodStains.length,
+    visible: civilian.visible,
+  })) },
   recoveredErrors: fatalReporter.recoveries,
   startupResources: { ...startupResources, textures: textureBudget.snapshot },
   corpses: { rules: CORPSE_RULES, count: corpses.size, members: [...corpses.values()].map(actor => ({
