@@ -3,11 +3,40 @@ import { createConstructionState, resetConstructionState } from './construction.
 import { hammerHandFrame, HAMMER_GRIP_RADIUS } from './engineer-hammer-pose.js';
 import { createEmplacement, emplacementObstacles } from './emplacements.js';
 import { RIFLE_CONTACTS } from './rifle-contacts.js';
+import { SpatialGrid } from './spatial.js';
 
 export const ENGINEER = Object.freeze({ kits: 3, buildSeconds: 20, reach: 3.2,
   profiles: Object.freeze(['maxim24', 'bofors75', 'maxim24aa']) });
 const toolWood = new THREE.MeshStandardMaterial({ color: 0x59422c, roughness: .85 });
 const toolSteel = new THREE.MeshStandardMaterial({ color: 0x51585a, roughness: .6, metalness: .7 });
+const emptyBuilders = Object.freeze([]);
+
+export function createEngineerConstructionIndex(size = 8) {
+  const grid = new SpatialGrid(size);
+  return {
+    rebuild(actors) {
+      grid.clear();
+      for (const actor of actors) if (actor.health > 0 && actor.engineer)
+        grid.insert(actor, actor.position.x, actor.position.z);
+    },
+    near(x, z, radius) {
+      const minX = Math.floor((x - radius) / grid.size), maxX = Math.floor((x + radius) / grid.size);
+      const minZ = Math.floor((z - radius) / grid.size), maxZ = Math.floor((z + radius) / grid.size);
+      let nearby = null;
+      for (let iz = minZ; iz <= maxZ; iz++) {
+        const row = grid.cells.get(iz);
+        if (!row) continue;
+        for (let ix = minX; ix <= maxX; ix++) {
+          const cell = row.get(ix);
+          if (!cell) continue;
+          if (!nearby) nearby = [];
+          for (const actor of cell) nearby.push(actor);
+        }
+      }
+      return nearby ?? emptyBuilders;
+    },
+  };
+}
 
 export function createEngineerState() {
   return { materials: { maxim24: 1, bofors75: 1, maxim24aa: 1 }, selected: 'maxim24', construction: createConstructionState(),
@@ -84,6 +113,7 @@ export function engineerObstacle(id, position, heading, profile = 'maxim24') {
 }
 
 export function engineerConstructionReservations(actor, nearby) {
+  if (!nearby.length) return emptyBuilders;
   const reservations = [];
   for (const builder of nearby) {
     const equipment = builder.engineer, construction = equipment?.construction;

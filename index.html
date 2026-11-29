@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#171c19" />
+    <meta name="game-version" content="1.1" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23252d29' d='M0 0h32v32H0z'/%3E%3Cpath fill='none' stroke='%23cfb278' stroke-width='2' d='M6 24 12 10 17 20 22 6 27 24Z'/%3E%3C/svg%3E" />
     <title>山河 · 1931-1945</title>
   </head>
@@ -70,6 +71,7 @@
       </section>
       <aside class="operation-panel">
         <div class="panel-heading"><span>作战部署</span><span class="index">01</span></div>
+        <p class="build-version" data-build-version aria-label="构建版本"></p>
         <label class="campaign-label" for="campaign-choice"><select id="campaign-choice" aria-label="选择战役"></select></label>
         <p id="campaign-description" class="map-description"></p>
         <section id="campaign-history-panel" class="campaign-intel" aria-labelledby="campaign-history-title">
@@ -114,7 +116,6 @@
           <small>静音保留原音量，取消静音即可恢复；不改变战场单位对声音的反应或战斗事件。</small>
           <button type="button" class="text-button" data-reset-audio>恢复声音默认值</button>
         </fieldset>
-        <p class="build-version" data-build-version aria-label="构建版本"></p>
         </details>
         <p class="preferences-status" data-preferences-status role="status" hidden></p>
       </aside>

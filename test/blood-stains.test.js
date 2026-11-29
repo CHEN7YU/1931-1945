@@ -242,3 +242,50 @@ test('a failed civilian stain is isolated and reported without leaving other mat
   clearCivilianBloodStains(bad);
   assert.equal(bad.civilianSkin.bloodFailed, undefined);
 });
+
+test('offscreen civilian blood preparation resumes with the current pose and age when the camera turns', () => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1, .1, 200);
+  const parent = new THREE.Group();
+  const person = createCivilianCharacterFactory().create(1, 'adult', 'woman', 'none');
+  person.position.set(20, 0, 0); scene.add(parent); parent.add(person);
+  person.userData.bloodStains = [{ bone: 'torso', center: new THREE.Vector3(), normal: new THREE.Vector3(0, 0, 1),
+    time: 0, size: .19 }];
+  const skin = person.civilianSkin, original = skin.mesh.material;
+  let restore = prepareCivilianBloodStains([person], 1, error => { throw error; }, camera);
+  assert.equal(skin.mesh.material, original);
+  assert.equal(skin.blood, undefined);
+  restore();
+
+  person.rotation.z = .5;
+  parent.position.set(3, 0, -2);
+  camera.lookAt(person.getWorldPosition(new THREE.Vector3()));
+  restore = prepareCivilianBloodStains([person], 5, error => { throw error; }, camera);
+  assert.notEqual(skin.mesh.material, original);
+  const shader = { uniforms: {}, vertexShader: '#include <project_vertex>', fragmentShader: '#include <color_fragment>' };
+  skin.mesh.material.onBeforeCompile(shader);
+  const center = shader.uniforms.bloodCenters.value[0];
+  assert.equal(center.w, .19);
+  assert.ok(new THREE.Vector3(center.x, center.y, center.z).distanceTo(
+    new THREE.Vector3().setFromMatrixPosition(skin.joints.torso.matrixWorld)) < 1e-6);
+  restore();
+  assert.equal(skin.mesh.material, original);
+
+  camera.lookAt(0, 0, -1);
+  skin.mesh.frustumCulled = false;
+  restore = prepareCivilianBloodStains([person], 6, error => { throw error; }, camera);
+  assert.notEqual(skin.mesh.material, original);
+  restore();
+});
+
+test('civilian blood remains prepared when the mesh bounding sphere intersects the view edge', () => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1, .1, 200);
+  const person = createCivilianCharacterFactory().create(1, 'adult', 'woman', 'none');
+  person.position.set(6.5, 0, -10); scene.add(person);
+  person.userData.bloodStains = [{ bone: 'torso', center: new THREE.Vector3(), normal: new THREE.Vector3(0, 0, 1),
+    time: 0, size: .19 }];
+  const skin = person.civilianSkin, original = skin.mesh.material;
+  const restore = prepareCivilianBloodStains([person], 1, error => { throw error; }, camera);
+  assert.notEqual(skin.mesh.material, original);
+  restore();
+  assert.equal(skin.mesh.material, original);
+});

@@ -55,6 +55,7 @@ try {
           if (!found) throw new Error('No clear engineering fixture');
           builder.position.set(found.origin.x, 0, found.origin.z);
           teammate.position.set(found.approach.x, 0, found.approach.z);
+          actorGrid.rebuild(allForces); engineerConstructionIndex.rebuild(allForces);
           teammate.heading = Math.PI; teammate.stance = 'standing'; teammate.firingPose = null;
           stopLocomotion(teammate.locomotion);
           if (teammate.nativeMotion) teammate.nativeMotion.position = { x: found.approach.x, z: found.approach.z };

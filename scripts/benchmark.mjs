@@ -60,6 +60,7 @@ export function baselineModuleSource(original, transformed) {
     ['three', /from\s+["']([^"']*\/three\.js[^"']*)["']/],
     ['three/addons/utils/BufferGeometryUtils.js', /from\s+["']([^"']*BufferGeometryUtils[^"']*)["']/],
     ['meshoptimizer/simplifier', /from\s+["']([^"']*meshoptimizer_simplifier[^"']*)["']/],
+    ['three-mesh-bvh', /from\s+["']([^"']*\/three-mesh-bvh\.js[^"']*)["']/],
   ]) {
     if (!original.includes(`from '${specifier}'`)) continue;
     const resolved = transformed.match(pattern)?.[1];
@@ -85,6 +86,15 @@ export function booleanOption(name, value, fallback) {
   return value === '1';
 }
 
+export function benchmarkStartupStatus(_argument, doc = document, battle = window.__battle) {
+  const loading = doc.querySelector('#loading-message')?.textContent;
+  if (loading?.startsWith('加载失败：')) return { error: loading };
+  const fatal = doc.querySelector('#fatal');
+  if (fatal && !fatal.hidden)
+    return { error: doc.querySelector('#fatal-message')?.textContent || 'Fatal startup error' };
+  return battle?.state === 'menu' ? { ready: true } : null;
+}
+
 export function collisionKernelBaseline(current, legacy) {
   const start = 'export function circleBlocked(', end = '\nexport function moveGround(';
   const from = current.indexOf(start), to = current.indexOf(end, from), replacement = legacy.indexOf(start);
@@ -106,6 +116,7 @@ async function main() {
   await writeFile(join(directory, 'sources.json'), JSON.stringify(sources, null, 2));
   const repeats = integer('BENCH_REPEATS', 2, 1, 5), seconds = integer('BENCH_SECONDS', 18, 5, 180);
   const settleSeconds = integer('BENCH_SETTLE_SECONDS', 5, 1, 30);
+  const startupSeconds = integer('BENCH_STARTUP_SECONDS', 120, 30, 600);
   const cpuProfile = booleanOption('BENCH_CPU_PROFILE', process.env.BENCH_CPU_PROFILE, true);
   const profileComparison = booleanOption('BENCH_COMPARE_PROFILE', process.env.BENCH_COMPARE_PROFILE, false);
   const headless = booleanOption('BENCH_HEADLESS', process.env.BENCH_HEADLESS, true);
@@ -194,7 +205,7 @@ async function main() {
     memoryGiB: totalmem() / 1024 ** 3, os: `${platform()} ${release()}`, browser: browser.version(), headless,
     gpu: system.gpu.devices, gpuFeatures: system.gpu.featureStatus,
     viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, quality, seed, warmupSeconds: warmup,
-    sampleSeconds: seconds, settleSeconds, minimumSimulationTime: minimumTime,
+    sampleSeconds: seconds, settleSeconds, startupTimeoutSeconds: startupSeconds, minimumSimulationTime: minimumTime,
     cpuProfile, profileComparison, cpuSampleIntervalUs: cpuProfile || profileComparison ? 1000 : null, repeats,
     measurement: 'Page-local rAF boundaries after settling; profiler starts before settling and stops after capture. No raw long frames removed. CPU profiles include settling/tail and are not frame-window CPU totals. Development build, not production acceptance.',
     queryStats, statsComparison,
@@ -262,8 +273,11 @@ async function main() {
         const statsEnabled = queryStats || variant === 'stats-on';
         if (statsEnabled) url.searchParams.set('queryStats', '1');
         const loadingStartedAt = performance.now();
-        await page.goto(url.href);
-        await page.waitForFunction(() => window.__battle?.state === 'menu', null, { timeout: 120000, polling: 250 });
+        await page.goto(url.href, { timeout: startupSeconds * 1000 });
+        const startup = await page.waitForFunction(benchmarkStartupStatus, null,
+          { timeout: startupSeconds * 1000, polling: 250 });
+        const status = await startup.jsonValue();
+        if (status.error) throw new Error(status.error);
         if (driverTrace) await page.evaluate(async () => {
           const { Material } = await import('/node_modules/.vite/deps/three.js');
           window.__attachDriverMaterials(Material);
@@ -424,7 +438,11 @@ async function main() {
             return data ? { state: data.state, time: data.time, population: data.population, combat: data.combatStats,
               simulationClock: data.simulationClock, telemetry: window.__battleTelemetry, driverProbe: window.__driverProbe ?? null,
               renderTimingProbe: window.__renderTimingProbe ?? null,
-              renderPassTimingProbe: window.__renderPassTimingProbe ?? null } : null;
+              renderPassTimingProbe: window.__renderPassTimingProbe ?? null } : {
+              loadingMessage: document.querySelector('#loading-message')?.textContent ?? null,
+              fatalMessage: document.querySelector('#fatal')?.hidden ? null :
+                document.querySelector('#fatal-message')?.textContent ?? null,
+            };
           });
         } catch (captureError) { stateCaptureError = captureError.message; }
         await writeFile(join(directory, `${name}-error.json`),

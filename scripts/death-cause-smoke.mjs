@@ -9,11 +9,13 @@ await page.route('**/src/main.js*', async route => {
   const response = await route.fetch();
   await route.fulfill({ response, body: await response.text() + `
     window.deathCauseFixture = {
-      hit() {
-        hurt(controlledSoldier(entities), 1000, { credit: 'enemy', team: 'enemy',
+      hit(rifle) {
+        const enemy = rifle && enemies.find(actor => actor.health > 0 && (actor.rifle.model ?? 'rifle') === 'rifle');
+        if (rifle && !enemy) throw new Error('Missing living enemy rifleman');
+        const source = rifle ? captureAttackSource(entities, enemy, enemy.rifle) : { credit: 'enemy', team: 'enemy',
           unitId: 'test-enemy', soldierId: 'test-soldier', weaponId: 'test-weapon',
-          weaponClass: 'grenade-discharger', squadId: 'test-squad', unitName: '日军小队' },
-          'grenade-discharger');
+          weaponClass: 'grenade-discharger', squadId: 'test-squad', unitName: '日军小队' };
+        hurt(controlledSoldier(entities), 1000, source, rifle ? 'rifle' : 'grenade-discharger', rifle ? 'torso' : null);
       },
       finishSquad() {
         const selected = controlledSoldier(entities);
@@ -32,17 +34,18 @@ await page.route('**/src/main.js*', async route => {
 });
 try {
   const url = new URL(process.env.GAME_URL || 'http://127.0.0.1:5173');
-  url.searchParams.set('benchmark', 'bridge');
+  url.searchParams.set('benchmark', process.env.REVIEW_ENEMY_RIFLE === '1' ? 'full' : 'bridge');
   url.searchParams.set('seed', '1938');
   if (process.env.BOMB_VEHICLE_ONLY !== '1') {
     await page.goto(url.href);
     await page.waitForFunction(() => window.__battle?.state === 'menu', null, { timeout: 180000 });
     await page.locator('#deploy').click();
     await page.waitForFunction(() => window.__battle?.state === 'playing', null, { timeout: 60000 });
-    await page.evaluate(() => window.deathCauseFixture.hit());
-    assert.equal((await page.evaluate(() => window.__battle.dying))?.reason, '日军·八九式掷弹筒');
+    const rifle = process.env.REVIEW_ENEMY_RIFLE === '1';
+    await page.evaluate(rifle => window.deathCauseFixture.hit(rifle), rifle);
+    assert.equal((await page.evaluate(() => window.__battle.dying))?.reason, rifle ? '日军·三八式步枪' : '日军·八九式掷弹筒');
     await page.waitForFunction(() => window.__battle?.state === 'transferring', null, { timeout: 90000 });
-    assert.equal(await page.locator('#death-transfer-reason').textContent(), '被日军八九式掷弹筒击中');
+    assert.equal(await page.locator('#death-transfer-reason').textContent(), rifle ? '被日军三八式步枪击中' : '被日军八九式掷弹筒击中');
     assert.equal(await page.locator('#death-transfer-reason').isVisible(), true);
     assert.equal(await page.locator('#death-transfer-name').isVisible(), false);
     await page.waitForFunction(() => window.__battle?.deathTransfer.active &&
@@ -65,6 +68,8 @@ try {
   await page.waitForFunction(() => window.__battle?.state === 'playing', null, { timeout: 60000 });
   await page.evaluate(() => window.deathCauseFixture.bombVehicle());
   await page.waitForFunction(() => window.__battle?.state === 'transferring', null, { timeout: 90000 });
+  await page.waitForFunction(() => document.getElementById('death-transfer-reason').textContent ===
+    '载具被毁 · 日军·九五式战斗机投下的炸弹', null, { timeout: 30000 });
   assert.equal(await page.locator('#death-transfer-reason').textContent(), '载具被毁 · 日军·九五式战斗机投下的炸弹');
   await page.waitForFunction(() => !document.getElementById('deployment-death-reason').hidden,
     null, { timeout: 90000 });
@@ -72,7 +77,7 @@ try {
   assert.deepEqual(errors, []);
   console.log(process.env.BOMB_VEHICLE_ONLY === '1'
     ? 'PASS: vehicle bomb cause follows the real damage and transfer paths.'
-    : 'PASS: discharger, fall and vehicle bomb causes follow the real damage and transfer paths.');
+    : `PASS: ${process.env.REVIEW_ENEMY_RIFLE === '1' ? 'enemy rifle' : 'discharger'}, fall and vehicle bomb causes follow the real damage and transfer paths.`);
 } finally {
   await browser.close();
 }

@@ -174,7 +174,8 @@ import { soldierRoleIcon } from './soldier-role-icons.js';
 import { advanceConstruction, selectConstructionBlueprint } from './construction.js';
 import { SIHANG_RESERVED_LANES, sihangWithdrawalConstructionBlocked } from './sihang-layout.js';
 import { ENGINEER, createEngineerState, cancelEngineer, engineerPlacement, engineerObstacle,
-  engineerBuiltSpec, engineerColliders, engineerFootprintBlocked, engineerConstructionReservations, selectEngineerEquipment,
+  engineerBuiltSpec, engineerColliders, engineerFootprintBlocked, engineerConstructionReservations,
+  createEngineerConstructionIndex, selectEngineerEquipment,
   consumeEngineerMaterial, createEngineerTool, updateEngineerTool, rememberEngineerConstruction,
   findEngineerConstruction, resumeEngineerConstruction } from './engineer.js';
 import { getPlayerIdentity } from './player-identity.js';
@@ -218,14 +219,6 @@ import {advanceBreakoutGroups,breakoutGroupNumber,breakoutGroupDestination,
   BREAKOUT_COUNTERATTACK_POINT} from './breakout-groups.js';
 
 const buildStamp = Object.freeze(__BUILD_STAMP__);
-const buildRevision = buildStamp.commit?.slice(0, 7);
-const buildLabel = import.meta.env.DEV
-  ? `开发预览 · ${buildRevision ? `基线 ${buildRevision}` : '版本未知'}`
-  : buildRevision ? `构建 ${buildRevision}${buildStamp.dirty ? ' · 含未提交改动' : ''}` : '构建版本未知';
-for (const element of document.querySelectorAll('[data-build-version]')) {
-  element.textContent = buildLabel;
-  element.title = `${import.meta.env.DEV ? '开发服务器启动基线，源码可热更新，非线上发布版本' : '此页面的实际构建版本'}\n提交：${buildStamp.commit ?? '未知'}\n构建时间（UTC）：${buildStamp.builtAt}`;
-}
 
 const nanjingCampaignMode = new URLSearchParams(location.search).get('campaign') === 'nanjing';
 const sihangCampaignMode = new URLSearchParams(location.search).get('campaign') === 'sihang';
@@ -521,6 +514,7 @@ const soldierHits = createSoldierHitSystem((actor, now) => {
 const bodyRay = new THREE.Raycaster();
 const groundCollision = obstacleLookup(world.obstacles, 2.5, 4);
 const aircraftCollision = createAircraftObstacleLookup(world.obstacles);
+const engineerConstructionIndex = createEngineerConstructionIndex();
 const engineerWorks = [];
 let engineerPlanBudget = 2;
 const engineerPreviews = new Map(ENGINEER.profiles.map(profile => {
@@ -580,7 +574,7 @@ function engineerPlacementReason(actor, position) {
   const candidates = new Set();
   for (const x of [bounds.minX, bounds.cx, bounds.maxX]) for (const z of [bounds.minZ, bounds.cz, bounds.maxZ])
     for (const obstacle of movementObstacles(x, z)) candidates.add(obstacle);
-  for (const reservation of engineerConstructionReservations(actor, actorGrid.near(position.x, position.z, 8)))
+  for (const reservation of engineerConstructionReservations(actor, engineerConstructionIndex.near(position.x, position.z, 8)))
     candidates.add(reservation);
   if ([...candidates].some(obstacle => engineerFootprintBlocked(bounds, obstacle))) return '阵地所需空间受阻';
   const supports = selected === 'bofors75' ? [[-.95, 0], [.95, 0], [-.95, 1.9], [.95, 1.9], [0, -.65], [0, 1.02]]
@@ -1396,6 +1390,7 @@ function rebuildForces() {
     }
   }
   actorGrid.rebuild(allForces);
+  engineerConstructionIndex.rebuild(allForces);
 }
 
 function nanjingPlayerFerry() {
@@ -1446,7 +1441,7 @@ function movementObstacles(x, z, ignoreVehicleId = null) {
 
 function infantryMovementObstacles(actor, x, z, escapePosition = null, radius = .43) {
   const obstacles = movementObstacles(x, z);
-  const reservations = engineerConstructionReservations(actor, actorGrid.near(x, z, 8));
+  const reservations = engineerConstructionReservations(actor, engineerConstructionIndex.near(x, z, 8));
   const blockers = escapePosition && reservations.length
     ? reservationMovementBlockers(escapePosition, radius, reservations) : reservations;
   return blockers.length ? [...obstacles, ...blockers] : obstacles;
@@ -4548,7 +4543,7 @@ function updateActorTraversal(actor, dt) {
   const impact = advanceTraversal(actor.traversal, actor.position, dt,
     movementObstacles(actor.position.x, actor.position.z), world.walkHeight,
     actor.traversal.kind === 'vaulting'
-      ? engineerConstructionReservations(actor, actorGrid.near(actor.position.x, actor.position.z, 8)) : []);
+      ? engineerConstructionReservations(actor, engineerConstructionIndex.near(actor.position.x, actor.position.z, 8)) : []);
   if (sihangCampaignMode && actor === controlledSoldier(entities) && actor.position.y < previousY &&
     enemies.some(enemy => enemy.health > 0 && enemy.sihangShield?.active &&
       previousY > enemy.position.y + 1.8 && actor.position.y <= enemy.position.y + 2 &&
@@ -6429,6 +6424,7 @@ function updateAI(dt) {
     assaultAssignmentAt = time + 5;
   }
   actorGrid.rebuild(allForces);
+  engineerConstructionIndex.rebuild(allForces);
   trafficReservations.clear();
   trafficGrid.rebuild(allForces.map(actor => {
     const previous = actor.tactics.trafficPosition;
@@ -9723,7 +9719,7 @@ function tickFrame(now) {
   else performanceDiagnostics.measure('render', () => frameWork.measureRender(() => {
     graphics.beginFrame();
     const restoreCivilianBlood = nanjingCampaignMode && graphics.snapshot.effects.hitParticles
-      ? prepareCivilianBloodStains(world.civilians, time, error => recoverBloodEffect(error, 'civilian-blood-render'))
+      ? prepareCivilianBloodStains(world.civilians, time, error => recoverBloodEffect(error, 'civilian-blood-render'), camera)
       : null;
     try { renderer.render(scene, camera); }
     finally { restoreCivilianBlood?.(); }
@@ -10007,7 +10003,6 @@ function performControlCommand(command) {
         if (ferry) {
           nanjingCampaign.playerBoardingBoatId = ferry.userData.ferryId;
           clearControlInputs(); bindControlInput();
-          toast('登船撤离 · 日军已停止攻击，上船后立即离岸。', 6);
         } else {
         toast('靠近已返回渡口的木船，再按 F 登船。');
         }

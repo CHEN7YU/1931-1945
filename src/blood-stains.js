@@ -187,18 +187,25 @@ export function createCivilianBloodWarmup() {
   };
 }
 
-export function prepareCivilianBloodStains(civilians, time, onError) {
+export function prepareCivilianBloodStains(civilians, time, onError, camera = null) {
   const prepared = [];
+  let frustum = null;
+  if (camera) {
+    camera.updateWorldMatrix(true, false);
+    frustum = new THREE.Frustum().setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  }
   for (const civilian of civilians) {
     const skin = civilian.civilianSkin, marks = civilian.userData.bloodStains;
     if (!civilian.visible || !civilian.parent || !marks?.length || skin.bloodFailed) continue;
-    const stains = skin.blood ??= createUniformBloodStains();
     try {
       civilian.updateWorldMatrix(true, true);
+      if (frustum && skin.mesh.frustumCulled && !frustum.intersectsObject(skin.mesh)) continue;
+      const stains = skin.blood ??= createUniformBloodStains();
       stains.apply(civilian, marks, time, name => skin.joints[name].matrixWorld);
       prepared.push(stains);
     } catch (error) {
-      stains.dispose();
+      skin.blood?.dispose();
       skin.blood = null;
       skin.bloodFailed = true;
       onError(error);

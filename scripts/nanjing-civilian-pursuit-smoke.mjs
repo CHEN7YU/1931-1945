@@ -82,7 +82,7 @@ try {
             camera.position.y = Math.max(camera.position.y + .5, 1.1);
             camera.fov = 50; camera.updateProjectionMatrix();
             camera.lookAt(wound); camera.updateMatrixWorld(true);
-            const restore = prepareCivilianBloodStains([civilian], time + 4, error => { throw error; });
+            const restore = prepareCivilianBloodStains([civilian], time + 4, error => { throw error; }, camera);
             try {
               renderer.setRenderTarget(null); renderer.render(scene, camera);
               captures[kind] = renderer.domElement.toDataURL('image/png');

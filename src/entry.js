@@ -15,6 +15,17 @@ import { prefetchCommonStartupResources, startupResourceProfile } from './startu
 import { getMenuMusic } from './menu-music.js';
 import { getEndingMusic } from './ending-music.js';
 
+const version = document.querySelector('meta[name="game-version"]')?.content;
+if (!/^\d+\.\d+$/.test(version ?? '')) throw new Error('Invalid game version in index.html');
+const buildStamp = __BUILD_STAMP__, buildRevision = buildStamp.commit?.slice(0, 7);
+const buildLabel = import.meta.env.DEV
+  ? `开发预览 · 版本 ${version} · ${buildRevision ? `基线 ${buildRevision}` : '版本未知'}`
+  : `版本 ${version} · ${buildRevision ? `构建 ${buildRevision}${buildStamp.dirty ? ' · 含未提交改动' : ''}` : '构建版本未知'}`;
+for (const element of document.querySelectorAll('[data-build-version]')) {
+  element.textContent = buildLabel;
+  element.title = `${import.meta.env.DEV ? '开发服务器启动基线，源码可热更新，非线上发布版本' : '此页面的实际构建版本'}\n提交：${buildStamp.commit ?? '未知'}\n构建时间（UTC）：${buildStamp.builtAt}`;
+}
+
 const params = new URLSearchParams(location.search);
 getPerformanceDiagnostics();
 const menu = document.getElementById('menu'), loading = document.getElementById('loading');

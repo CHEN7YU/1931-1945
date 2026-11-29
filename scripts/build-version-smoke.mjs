@@ -13,7 +13,14 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   const url = new URL(process.env.GAME_URL ?? 'http://127.0.0.1:5173/');
   url.searchParams.set('character', 'procedural');
-  if (!production) url.searchParams.set('benchmark', 'bridge');
+  await page.goto(url.href);
+  await page.waitForFunction(() => document.querySelector('#menu [data-build-version]')?.textContent);
+  const initialLabel = await page.locator('#menu [data-build-version]').textContent();
+  const version = await page.locator('meta[name="game-version"]').getAttribute('content');
+  assert.match(version, /^\d+\.\d+$/);
+  assert.ok(initialLabel.includes(`版本 ${version}`));
+  assert.equal(await page.evaluate(() => Boolean(window.__battle)), false);
+  url.searchParams.set('benchmark', 'bridge');
   await page.goto(url.href);
   await page.waitForFunction(() => window.__battle?.state === 'menu' && !document.querySelector('#menu').hidden,
     null, { timeout: 60000 });
@@ -31,7 +38,8 @@ try {
     assert.equal(data.visible, visible);
     assert.equal(data.build.development, !production);
     assert.ok(data.text.includes(data.build.commit?.slice(0, 7) ?? '未知'));
-    assert.match(data.text, production ? /^构建/ : /^开发预览/);
+    assert.ok(data.text.includes(`版本 ${version}`));
+    assert.match(data.text, production ? /^版本/ : /^开发预览/);
     if (production && data.build.dirty) assert.match(data.text, /含未提交改动/);
     if (visible) {
       assert.ok(data.top >= 0 && data.bottom <= data.viewport && data.bottom <= data.parentBottom);

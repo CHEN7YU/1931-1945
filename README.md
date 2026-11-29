@@ -57,6 +57,7 @@
 无敌军干扰的33人原防守岗复现约105模拟秒全部过桥，不等于带敌军拦截的整局保证通关。
 
 炸墙保留已建楼层导航网并局部更新，射线空间索引只同步变化墙体，破口碰撞BVH提前准备。
+射线查询用每次查询标记按原遍历顺序去重跨格静态物体，保留动态候选、实际碰撞及遮挡；标记到达整数上限时重置。
 坦克导航网在战前加载，交通变化按各车局部区域刷新，不把相距很远的车辆合并成整片地图重算。
 爆炸伤亡摆放在单次同步搜索内复用车辆碰撞快照，仍包括残骸；不减少兵力、尸体或碰撞规则。
 伤亡摆放还在同一次搜索中复用各倒地变体共同的躯干环碰撞结果，并预计算紧凑回退的旋转项，保留原候选顺序和身体轮廓检查；局部查询节省不代表整局帧率保证。
@@ -1247,9 +1248,11 @@ B款与独立样件复用同一布色、局部衣身／裤装塑形和肩带贴�
 
 ## 查看实际构建版本
 
-大厅出击按钮下方及Esc暂停菜单底部显示本次构建的Git提交短号，悬停可查看完整提交和UTC构建时间；含未提交文件时明确标注，不冒充已发布提交。开发服务器显示“开发预览 · 基线 …”，该基线在服务器启动时读取，源码可继续热更新，不能视为线上版本。缺Git或仓库信息时构建日志明确警告，页面显示“版本未知”。
+大厅作战部署面板显示`index.html`中`game-version`的版本号与本次构建的Git提交短号，悬停可查看完整提交和UTC构建时间；含未提交文件时明确标注，不冒充已发布提交。开发服务器显示“开发预览 · 版本 … · 基线 …”，该基线在服务器启动时读取，源码可继续热更新，不能视为线上版本。缺Git或仓库信息时构建日志明确警告，页面显示“构建版本未知”。暂停及结算时不显示版本。
 
-版本信息在Vite启动／生产构建时注入，只包含提交号、未提交状态与构建时间，不展示本地路径／分支／账户，也不在浏览器请求GitHub。提交新代码后必须重新构建，才能生成对应新提交的版本号。`node --test test\build-stamp.test.js`核查版本采集；已有服务上运行`node scripts\build-version-smoke.mjs`核查大厅／暂停／继续作战，`GAME_URL`指定地址、`PRODUCTION=1`检查生产构建、`ARTIFACT_DIR`指定观测目录。
+提交号、未提交状态与构建时间在Vite启动／生产构建时注入，不展示本地路径／分支／账户，也不在浏览器请求GitHub。版本号使用独立的HTML元数据，提交新代码后须重新构建，并核对实际部署页面的版本和提交号；推送、打标签与Cloudflare部署是不同操作，不能单凭本地版本认定已上线。`node --test test\build-stamp.test.js`核查版本采集；已有服务上运行`node scripts\build-version-smoke.mjs`核查大厅／暂停／继续作战，`GAME_URL`指定地址、`PRODUCTION=1`检查生产构建、`ARTIFACT_DIR`指定观测目录。
+
+项目已配置Spec Kit 1.4.3的Copilot技能和PowerShell模板；项目原则引用`AGENTS.md`，不覆盖现有协作与游戏规则。本次CLI仅安装在会话隔离环境，未加入系统PATH；技能是否被当前会话发现取决于运行环境，初始化和模板解析不代表完整工作流已经运行。版本操作约定见`AGENTS.md`。
 
 ## 真实战局性能数据与取数接口（v1）
 
@@ -1823,6 +1826,7 @@ npm.cmd run benchmark
 | 参数组 | 用途／约束 |
 |---|---|
 | `BENCH_REPEATS`、`BENCH_SECONDS`、`BENCH_WARMUP`、`BENCH_SETTLE_SECONDS`、`BENCH_MIN_TIME` | 重复次数、采样／预热／稳定等待和最小模拟起点；有效范围由工具校验 |
+| `BENCH_STARTUP_SECONDS` | 开发基准页面导航和游戏菜单各自的启动超时，默认120秒，可设30–600秒；不影响采样窗口 |
 | `BENCH_SCENARIOS=duel,full`、`BENCH_QUALITY=high\|low`、`BENCH_SEED`、`BENCH_HEADLESS=0` | 场景、档位、种子及可见Chrome；同种子不是同状态回放 |
 | `BENCH_CPU_PROFILE=0`、`BENCH_COMPARE_PROFILE=1` | 关闭profiler或独立对照开销；profile含稳定等待／尾段，不等于精确rAF窗口累计CPU |
 | `BENCH_BASELINE_POSE`、`BENCH_BASELINE_COLLISION`、`BENCH_BASELINE_QUERY`、`BENCH_BASELINE_RENDERER`、`BENCH_BASELINE_ATLAS` | 指定对应历史源码快照；只隔离一个改动，不混不同版本或基线 |

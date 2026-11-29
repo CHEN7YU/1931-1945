@@ -85,6 +85,31 @@ test('indexed ray queries agree with the original physical meshes, including dia
     if (raw) assert.ok(Math.abs(raw.distance - indexed.distance) < 1e-8);
   }
 });
+test('ray candidates keep original order and uniqueness across repeated queries and index updates', () => {
+  const material = new THREE.MeshBasicMaterial();
+  const mesh = (width, height, depth, x, y, z) => {
+    const object = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
+    object.position.set(x, y, z); return object;
+  };
+  const large = mesh(150, 5, 150, 0, 2.5, 0);
+  const spanning = mesh(18, 3, 2, 8, 1.5, 0), next = mesh(2, 3, 2, 19, 1.5, 0);
+  const high = mesh(2, 2, 2, 10, 20, 0), dynamic = mesh(1, 2, 1, 100, 1, 0);
+  dynamic.userData.dynamicCollision = true;
+  const index = createSolidIndex([spanning, dynamic, large, high, next]);
+  const origin = new THREE.Vector3(-3, 1, 0), direction = new THREE.Vector3(1, 0, 0);
+  const forward = () => index.candidates(origin, direction, 25);
+  assert.deepEqual(forward(), [dynamic, large, spanning, next]);
+  assert.deepEqual(index.candidates(new THREE.Vector3(20, 1, 0), direction.clone().negate(), 25),
+    [dynamic, large, spanning, next]);
+  assert.deepEqual(forward(), [dynamic, large, spanning, next], 'a later ray must not inherit previous visit marks');
+  dynamic.position.x = -20; dynamic.updateMatrixWorld(true);
+  index.synchronize([large, dynamic, next]);
+  assert.deepEqual(forward(), [dynamic, large, next]);
+  index.synchronize([large, dynamic, next, spanning]);
+  assert.deepEqual(forward(), [dynamic, large, spanning, next]);
+  assert.deepEqual(index.candidates(new THREE.Vector3(8, 1, 0), new THREE.Vector3(), 0),
+    [dynamic, large, spanning], 'zero-length queries still include containing bounds');
+});
 test('one conservative swept broad phase preserves all seven grenade extent-ray hits, including moved dynamic solids', () => {
     const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
     const solids = Array.from({ length: 60 }, (_, index) => {

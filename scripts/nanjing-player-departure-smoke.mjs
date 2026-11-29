@@ -114,7 +114,10 @@ try {
     assert.ok(teammate.approachEnd < teammate.approachStart - 1, JSON.stringify(teammate));
     assert.equal(teammate.approachPhase, undefined, 'approaching teammate remains on shore');
   } else assert.deepEqual(start, { ready: true, waiting: 0, aboard, unrescued: 1 });
+  await page.evaluate(() => { document.getElementById('toast').textContent = 'boarding-test-sentinel'; });
   await page.keyboard.press('f');
+  assert.equal(await page.locator('#toast').textContent(), 'boarding-test-sentinel',
+    'successful boarding must not show a redundant toast');
   const result = await page.evaluate(() => departureReview.advance());
   console.log(JSON.stringify({ start, result, errors }));
   assert.equal(result.escaped, true, 'a physically boarded player must finish after departure');

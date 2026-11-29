@@ -168,6 +168,20 @@ test('attack sources keep the original soldier, weapon, team and credit after sw
   const ownerless = registerWeapon(world, {}, 'ownerless', null, 'infantry');
   assert.throws(() => captureAttackSource(world, actors[1], ownerless), /owned registered/);
 });
+test('enemy rifle sources identify the Type 38 without changing friendly or other weapon labels', () => {
+  const { world, actors } = fixture();
+  registerUnit(world, { id: 'enemy-unit', team: 'enemy', members: [], type: 'infantry' });
+  const enemy = registerSoldier(world, { id: 'enemy-rifleman', unitId: 'enemy-unit', team: 'enemy',
+    groundType: 'infantry', health: 100, position: { x: 0, y: 0, z: 0 }, rifle: createRifleState() });
+  registerWeapon(world, enemy.rifle, 'enemy-rifle', enemy.id, 'infantry');
+  const captured = captureAttackSource(world, enemy);
+  assert.equal(captured.weaponName, '三八式步枪');
+  assert.equal(captured.weaponClass, 'rifle');
+  assert.equal(captureAttackSource(world, actors[3]).weaponName, '中正式步枪');
+  enemy.rifle.model = 'type11';
+  assert.equal(captured.weaponName, '三八式步枪');
+  assert.equal(captureAttackSource(world, enemy).weaponName, '大正十一年式轻机枪');
+});
 test('support fire records the unit weapon but AI rifle hits record the actual personal rifle', () => {
   const { world, actors } = fixture();
   const formation = world.units.get(actors[3].unitId);

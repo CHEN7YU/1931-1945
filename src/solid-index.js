@@ -22,6 +22,7 @@ export function createSolidIndex(solids, size = 8) {
   if (!Number.isFinite(size) || size <= 0) throw new RangeError('Solid index cell size must be positive and finite');
   const cells = new Map(), global = [], dynamic = [], ray = new THREE.Ray(), point = new THREE.Vector3();
   const entries = new Map();
+  let rayQueryId = 0;
   const acceleration = { meshes: 0, triangles: 0 };
   const addStatic = object => {
     object.updateWorldMatrix(true, false);
@@ -33,7 +34,7 @@ export function createSolidIndex(solids, size = 8) {
     }
     if (!object.geometry.boundingBox) object.geometry.computeBoundingBox();
     const bounds = object.geometry.boundingBox.clone().applyMatrix4(object.matrixWorld);
-    const entry = { object, bounds, keys: [], accelerated, triangles };
+    const entry = { object, bounds, keys: [], accelerated, triangles, lastRayQuery: 0 };
     entries.set(object, entry);
     const minX = Math.floor(bounds.min.x / size), maxX = Math.floor(bounds.max.x / size);
     const minZ = Math.floor(bounds.min.z / size), maxZ = Math.floor(bounds.max.z / size);
@@ -108,14 +109,23 @@ export function createSolidIndex(solids, size = 8) {
       ray.set(origin, direction);
       const endX = origin.x + direction.x * distance, endZ = origin.z + direction.z * distance;
       const minY = Math.min(origin.y, origin.y + direction.y * distance), maxY = Math.max(origin.y, origin.y + direction.y * distance);
-      const entries = new Set(global), result = [...dynamic];
+      // Per-query marks deduplicate shared cells in the same order as the former Set.
+      if (rayQueryId === Number.MAX_SAFE_INTEGER) {
+        for (const entry of entries.values()) entry.lastRayQuery = 0;
+        rayQueryId = 0;
+      }
+      const queryId = ++rayQueryId, candidates = [], result = [...dynamic];
+      const add = entry => {
+        if (entry.lastRayQuery !== queryId) { entry.lastRayQuery = queryId; candidates.push(entry); }
+      };
+      for (const entry of global) add(entry);
       let x = Math.floor(origin.x / size), z = Math.floor(origin.z / size);
       const tx = Math.floor(endX / size), tz = Math.floor(endZ / size);
       const dx = endX - origin.x, dz = endZ - origin.z, sx = Math.sign(dx), sz = Math.sign(dz);
       let nextX = sx ? ((x + (sx > 0 ? 1 : 0)) * size - origin.x) / dx : Infinity;
       let nextZ = sz ? ((z + (sz > 0 ? 1 : 0)) * size - origin.z) / dz : Infinity;
       const stepX = sx ? size / Math.abs(dx) : Infinity, stepZ = sz ? size / Math.abs(dz) : Infinity;
-      const collect = (x, z) => { for (const entry of cells.get(z)?.get(x) || []) entries.add(entry); };
+      const collect = (x, z) => { for (const entry of cells.get(z)?.get(x) || []) add(entry); };
       const maximumCrossings = Math.abs(tx - x) + Math.abs(tz - z) + 4;
       if (!Number.isSafeInteger(maximumCrossings)) throw new RangeError('Solid query segment exceeds the grid traversal range');
       collect(x, z);
@@ -129,7 +139,7 @@ export function createSolidIndex(solids, size = 8) {
         collect(x, z);
       }
       collect(tx, tz);
-      for (const { object, bounds } of entries) {
+      for (const { object, bounds } of candidates) {
         if (bounds.max.y < minY || bounds.min.y > maxY) continue;
         if (bounds.containsPoint(origin) || (ray.intersectBox(bounds, point) && point.distanceToSquared(origin) <= distance * distance + .001)) result.push(object);
       }

@@ -121,14 +121,17 @@ test('percentiles use raw samples including long frames, and CPU inclusive time 
 
 test('paired renderer snapshots resolve Three and its geometry addon to the same Vite modules', () => {
   const original = "import * as THREE from 'three';\nimport { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';\n" +
-    "import { MeshoptSimplifier } from 'meshoptimizer/simplifier';";
+    "import { MeshoptSimplifier } from 'meshoptimizer/simplifier';\n" +
+    "import { MeshBVH } from 'three-mesh-bvh';";
   const transformed = 'import * as THREE from "/node_modules/.vite/deps/three.js?v=shared";\n' +
     'import { mergeGeometries } from "/node_modules/.vite/deps/three_addons_utils_BufferGeometryUtils__js.js?v=shared";\n' +
-    'import { MeshoptSimplifier } from "/node_modules/.vite/deps/meshoptimizer_simplifier.js?v=shared";';
+    'import { MeshoptSimplifier } from "/node_modules/.vite/deps/meshoptimizer_simplifier.js?v=shared";\n' +
+    'import { MeshBVH } from "/node_modules/.vite/deps/three-mesh-bvh.js?v=shared";';
   const result = baselineModuleSource(original, transformed);
   assert.ok(result.includes("from '/node_modules/.vite/deps/three.js?v=shared'"));
   assert.ok(result.includes("from '/node_modules/.vite/deps/three_addons_utils_BufferGeometryUtils__js.js?v=shared'"));
   assert.ok(result.includes("from '/node_modules/.vite/deps/meshoptimizer_simplifier.js?v=shared'"));
+  assert.ok(result.includes("from '/node_modules/.vite/deps/three-mesh-bvh.js?v=shared'"));
   assert.throws(() => baselineModuleSource(original, ''), /Vite must resolve/);
 });
 test('paired source snapshots preserve Vite development environment injection', () => {

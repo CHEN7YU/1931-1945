@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleBattleWindow, installFrameObserver, activeWindowStatus } from '../scripts/benchmark-window.mjs';
-import { booleanOption } from '../scripts/benchmark.mjs';
+import { benchmarkStartupStatus, booleanOption } from '../scripts/benchmark.mjs';
 
 function pageClock() {
   let now = 0, pending, serial = 0, reads = 0, telemetryReads = 0;
@@ -83,6 +83,19 @@ test('invalid sampling options and ambiguous boolean values are rejected', () =>
   assert.equal(booleanOption('profile', '0', true), false);
   assert.equal(booleanOption('profile', '1', false), true);
   for (const value of ['', 'false', 'true', '2']) assert.throws(() => booleanOption('profile', value, true), RangeError);
+});
+
+test('benchmark startup waits for readiness and exposes loading and fatal errors', () => {
+  const nodes = { '#loading-message': { textContent: '正在加载' }, '#fatal': { hidden: true },
+    '#fatal-message': { textContent: 'render failed' } };
+  const doc = { querySelector: id => nodes[id] ?? null };
+  assert.equal(benchmarkStartupStatus(null, doc, null), null);
+  assert.deepEqual(benchmarkStartupStatus(null, doc, { state: 'menu' }), { ready: true });
+  nodes['#loading-message'].textContent = '加载失败：missing asset';
+  assert.deepEqual(benchmarkStartupStatus(null, doc, { state: 'menu' }), { error: '加载失败：missing asset' });
+  nodes['#loading-message'].textContent = '';
+  nodes['#fatal'].hidden = false;
+  assert.deepEqual(benchmarkStartupStatus(null, doc, null), { error: 'render failed' });
 });
 
 test('external production observer keeps raw intervals but never invents game tick CPU data', () => {

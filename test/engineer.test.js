@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createEngineerState, consumeEngineerMaterial, selectEngineerEquipment, engineerObstacle,
   engineerFootprintBlocked, engineerConstructionReservations, ENGINEER, engineerBuiltSpec, cancelEngineer,
-  findEngineerConstruction, resumeEngineerConstruction } from '../src/engineer.js';
+  findEngineerConstruction, resumeEngineerConstruction, createEngineerConstructionIndex } from '../src/engineer.js';
 import { advanceConstruction, selectConstructionBlueprint } from '../src/construction.js';
+import { SpatialGrid } from '../src/spatial.js';
 import { infantryEquipment } from '../src/battle-roster.js';
 import { createEmplacement, damageEmplacement, artilleryPositionTargets, fireEmplacement,
   canOperateEmplacement, emplacementCanAimAt } from '../src/emplacements.js';
@@ -128,6 +129,50 @@ test('active construction reserves its footprint only against the builders teamm
   assert.deepEqual(engineerConstructionReservations(enemy, [builder]), []);
   advanceConstruction(builder.engineer.construction, { ...input, holding: false }, .05, () => null);
   assert.deepEqual(engineerConstructionReservations(teammate, [builder]), []);
+});
+
+test('construction index matches actor-grid reservations through same-step state changes', () => {
+  const index = createEngineerConstructionIndex(), engineer = createEngineerState();
+  const builder = { id: 'builder', team: 'friendly', health: 100, position: { x: 8.1, y: 0, z: 0 }, engineer };
+  const second = { id: 'second', team: 'friendly', health: 100, heading: 0,
+    position: { x: 9, y: 0, z: 0 }, engineer: createEngineerState() };
+  engineer.heading = 0;
+  const teammate = { id: 'teammate', team: 'friendly', health: 100, position: { x: 0, y: 0, z: 0 } };
+  const actors = [teammate, builder, second], actorGrid = new SpatialGrid();
+  const rebuild = () => { index.rebuild(actors); actorGrid.rebuild(actors); };
+  const reservations = x => engineerConstructionReservations(teammate, index.near(x, 0, 8));
+  const compare = x => assert.deepEqual(reservations(x),
+    engineerConstructionReservations(teammate, actorGrid.near(x, 0, 8)));
+  rebuild();
+  assert.deepEqual(reservations(0), []);
+  selectConstructionBlueprint(engineer.construction, builder.id);
+  advanceConstruction(engineer.construction, { builderId: builder.id, position: { x: 8.1, y: 0, z: 0 },
+    candidate: { x: 8.1, y: 0, z: -3.2 }, holding: true, allowed: true, buildSeconds: 20 }, 1, () => null);
+  compare(0);
+  assert.equal(reservations(0).length, 1, 'neighboring grid cell remains included');
+  selectConstructionBlueprint(second.engineer.construction, second.id);
+  advanceConstruction(second.engineer.construction, { builderId: second.id, position: second.position,
+    candidate: { x: 9, y: 0, z: -3.2 }, holding: true, allowed: true, buildSeconds: 20 }, 1, () => null);
+  compare(0);
+  assert.deepEqual(reservations(0).map(item => item.id), ['construction-builder', 'construction-second']);
+  builder.position.x = 40;
+  compare(0); compare(40);
+  assert.equal(reservations(0).length, 2, 'moving does not change the current grid snapshot');
+  builder.vehicleId = 'tank';
+  compare(0);
+  assert.deepEqual(reservations(0).map(item => item.id), ['construction-second']);
+  builder.vehicleId = null;
+  builder.health = 0;
+  compare(0);
+  assert.deepEqual(reservations(0).map(item => item.id), ['construction-second']);
+  builder.health = 100;
+  cancelEngineer(engineer);
+  compare(0);
+  assert.deepEqual(reservations(0).map(item => item.id), ['construction-second']);
+  rebuild();
+  compare(0); compare(40);
+  const empty = index.near(-80, -80, 8);
+  assert.equal(index.near(-80, -80, 8), empty, 'empty queries reuse a shared result');
 });
 
 test('placement footprint detects thin walls, oriented walls and people without blocking the supporting floor', () => {
