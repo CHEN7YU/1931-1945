@@ -8,7 +8,7 @@ import { ferryBoardingPoints } from '../src/nanjing-ferry.js';
 import { NANJING_COURTYARDS, NANJING_COURTYARD_HALF_WIDTH, NANJING_COURTYARD_WIDTH,
   NANJING_FLANKING_BUFFERS, NANJING_FLANKING_BUFFER_WIDTH, NANJING_GATE_HEIGHT, NANJING_GATE_LENGTH,
   NANJING_GATE_NORTH_EDGE, NANJING_GATE_SOUTH_EDGE,
-  NANJING_GATE_TUNNEL, NANJING_GATE_WIDTH, NANJING_MAP_SCALE, NANJING_RAMPART_HEIGHT,
+  NANJING_GATE_POSITIONS, NANJING_GATE_TUNNEL, NANJING_GATE_WIDTH, NANJING_MAP_SCALE, NANJING_RAMPART_HEIGHT,
   NANJING_RAMPART_THICKNESS, NANJING_SOLDIER_CAVE, NANJING_SOLDIER_CAVES, NANJING_WALL_RAMPS,
   NANJING_WALL_WALK, NANJING_WALL_WALKS } from '../src/nanjing-layout.js';
 import { formationPositions, FormationPlacementError, nanjingBattleRoster } from '../src/battle-roster.js';
@@ -24,11 +24,39 @@ import { NANJING_EMPLACEMENTS } from '../src/emplacements.js';
 import { NANJING_WALL_PLUMES } from '../src/nanjing-wall-damage.js';
 import { moveSupported } from '../src/infantry-traversal.js';
 import { openingSourceHiddenByCover } from '../src/civilian-crowd.js';
+import { obstacleLookup } from '../src/spatial.js';
 
 function housePoint(home, x, z) {
   const c = [1, 0, -1, 0][home.facing], s = [0, 1, 0, -1][home.facing];
   return { x: home.x + x * c + z * s, z: home.z - x * s + z * c };
 }
+
+test('refugee cart collision footprints do not intersect other obstacles', () => {
+  const world = makeNanjingBattlefield(new THREE.Scene(), () => new THREE.MeshStandardMaterial());
+  const carts = world.obstacles.filter(obstacle => obstacle.id?.startsWith('refugee-') && obstacle.id.endsWith('-cart'));
+  assert.equal(carts.length, 2);
+  for (const cart of carts) {
+    const overlaps = world.obstacles.filter(obstacle => obstacle !== cart &&
+      (obstacle.minY ?? 0) < cart.height && (obstacle.height ?? 0) > .05 &&
+      obstacle.minX < cart.maxX && obstacle.maxX > cart.minX &&
+      obstacle.minZ < cart.maxZ && obstacle.maxZ > cart.minZ);
+    assert.deepEqual(overlaps, [], cart.id);
+  }
+});
+
+test('indexed wall-defense candidate checks match all obstacles across the gate wall', () => {
+  const world = makeNanjingBattlefield(new THREE.Scene(), () => new THREE.MeshStandardMaterial());
+  const index = obstacleLookup(world.obstacles, 2.5, 4);
+  for (const side of [-1, 1]) for (let slot = 0; slot < 3; slot++) for (const breached of [false, true]) {
+    const goal = { x: side * (3.3 + slot * 1.65), z: NANJING_GATE_POSITIONS[2] + (breached ? -1.7 : 1.7),
+      y: NANJING_WALL_WALKS[0].height };
+    for (const dx of [0, -.65, .65, -1.3, 1.3]) for (const dz of [0, -.5, -.85, .5]) {
+      const { x, z, y } = { x: goal.x + dx, z: goal.z + dz, y: goal.y };
+      assert.equal(circleBlocked(x, z, .46, index.at(x, z), y),
+        circleBlocked(x, z, .46, world.obstacles, y), `candidate ${x}, ${z}`);
+    }
+  }
+});
 
 test('opening refugee house navigation tracks its actual open and closed door', () => {
   const world = makeNanjingBattlefield(new THREE.Scene(), () => new THREE.MeshStandardMaterial());

@@ -31,8 +31,7 @@ try {
         restartSpawnView() {
           resetSpawns();
           const base = spawnPoints.find(point => point.id === 'china-base');
-          const view = baseSpawnViews.get(base.id);
-          return { visible: view.visible, x: view.position.x, z: view.position.z, baseX: base.x, baseZ: base.z };
+          return { x: base.x, z: base.z };
         },
         marker() {
           setGameState('pause');
@@ -113,11 +112,9 @@ try {
             time+=.35;restoreBreakoutForces();
           }
           const base=spawnPoints.find(point=>point.id==='china-base');
-          const baseView=baseSpawnViews.get(base.id);
           return {phase:encirclement.phase,reinforcing:encirclement.breakout?.reinforcing,
             restoration:encirclement.breakout?.restoration,
             base:{name:base.name,x:base.x,z:base.z},
-            baseViewVisible:baseView?.visible,
             baseAvailable:deploymentSpawnChoices('infantry').some(point=>point.id===base.id),
             formations:formations.filter(unit=>unit.team==='enemy'&&unit.active)
               .map(({id,index,type})=>({id,index,type})),
@@ -125,20 +122,26 @@ try {
         },
         escape() {
           let steps=0;
-          for(;steps<1600&&!encirclement.breakout.escapedIds.length;steps++) {
+          const crossingIds=new Set(), escapes=[];
+          // Allow for the regroup trip west and the return to the exit outside the map.
+          for(;steps<2400&&!encirclement.breakout.escapedIds.length;steps++) {
             time+=.05;aiDecisions.beginFrame();
             world.doorSystem.update(.05,allForces.filter(actor=>actor.health>0).map(actor=>({
               x:actor.position.x,y:actor.position.y,z:actor.position.z,radius:.42})));
             updateWeaponSimulation(.05);updateAI(.05);
             for(const actor of allForces)if(actor.health>0&&actor.nativeMotion)advanceNraMotion(actor,.05);
+            const positions=new Map(enemies.map(actor=>[actor.id,{x:actor.position.x,z:actor.position.z}]));
             updateObjectives(.05);
+            for(const id of encirclement.breakout.escapedIds)
+              escapes.push({id,...positions.get(id),passedGate:crossingIds.has(id)});
+            for(const actor of enemies)if(actor.tactics.passedEastGate)crossingIds.add(actor.id);
           }
           updateHUD();
           camera.position.set(44,4,-3);camera.lookAt(58,3,3);
           for(const child of camera.children)child.visible=false;
           renderer.render(scene,camera);
           setGameState('pause');
-          return {seconds:steps*.05,phase:encirclement.phase,breakout:structuredClone(encirclement.breakout),
+          return {seconds:steps*.05,escapes,phase:encirclement.phase,breakout:structuredClone(encirclement.breakout),
             owners:objectives.map(point=>point.owner),grace:encirclement.enemyControlSeconds,
             task:$('objective-help').textContent,
             actors:enemies.filter(actor=>actor.health>0&&!actor.vehicleId).map(actor=>({
@@ -154,10 +157,26 @@ try {
           for(const actor of enemies.filter(actor=>actor.health>0&&encirclement.breakout.initialIds.includes(actor.id)&&
             !encirclement.breakout.escapedIds.includes(actor.id)))hurt(actor,100,source,'rifle','torso');
           updateObjectives(0);
-          return {state,thresholdState,objectiveStatus,breakout:structuredClone(encirclement.breakout)};
+          return {state,thresholdState,objectiveStatus,winner:encirclement.winner,ending:battleEnding.snapshot,
+            breakout:structuredClone(encirclement.breakout)};
+        },
+        cleanup(pending=false) {
+          this.prepare();
+          setGameState('playing');
+          const source=captureAttackSource(entities,controlledSoldier(entities));
+          if(!pending)for(const actor of enemies.filter(actor=>actor.health>0&&encirclement.breakout.initialIds.includes(actor.id))
+            .slice(0,encirclement.breakout.requiredKills))hurt(actor,100,source,'rifle','torso');
+          updateObjectives(0);
+          const before={state,remaining:encirclement.breakout.remaining,objectiveStatus:encirclement.breakout.objectiveStatus};
+          updateObjectives(29.99);
+          const almost={state,winner:encirclement.winner,ending:battleEnding.snapshot};
+          updateObjectives(.01);
+          return {before,almost,state,winner:encirclement.winner,ending:battleEnding.snapshot,remaining:encirclement.breakout.remaining,
+            living:enemies.filter(actor=>actor.health>0&&encirclement.breakout.initialIds.includes(actor.id)).length};
         },
         lose() {
           this.prepare();
+          setGameState('playing');
           for(const id of encirclement.breakout.initialIds.slice(0,4))recordEncirclementEscape(encirclement,id);
           updateObjectives(0);
           const thresholdState=state,objectiveStatus=encirclement.breakout.objectiveStatus;
@@ -165,7 +184,8 @@ try {
           for(const actor of enemies.filter(actor=>actor.health>0&&encirclement.breakout.initialIds.includes(actor.id)&&
             !encirclement.breakout.escapedIds.includes(actor.id)))hurt(actor,100,source,'rifle','torso');
           updateObjectives(0);
-          return {state,thresholdState,objectiveStatus,breakout:structuredClone(encirclement.breakout),message:$('overlay-description').textContent};
+          return {state,thresholdState,objectiveStatus,winner:encirclement.winner,ending:battleEnding.snapshot,
+            breakout:structuredClone(encirclement.breakout),message:$('overlay-description').textContent};
         }
       };
     ` });
@@ -177,7 +197,22 @@ try {
   await page.locator('#confirm-deploy').click();
   await page.waitForFunction(() => window.__battle?.state === 'playing' && document.getElementById('loading').hidden,
     null, { timeout: 180000 });
-  if (process.env.EAST_GATE_MARKER_ONLY === '1') {
+  if (process.env.CLEANUP_ONLY === '1' || process.env.CLEANUP_PENDING_ONLY === '1') {
+    const pending = process.env.CLEANUP_PENDING_ONLY === '1';
+    const cleanup = await page.evaluate(pending => eastBreakoutReview.cleanup(pending), pending);
+    assert.equal(cleanup.before.state, 'playing');
+    assert.equal(cleanup.before.objectiveStatus, pending ? 'pending' : 'achieved');
+    assert.equal(cleanup.almost.state, 'playing'); assert.equal(cleanup.almost.winner, null);
+    assert.equal(cleanup.winner, 'friendly'); assert.equal(cleanup.ending.result, 'victory');
+    assert.equal(cleanup.ending.phase, 'fade');
+    assert.equal(cleanup.living, cleanup.before.remaining);
+    assert.equal(cleanup.remaining, cleanup.before.remaining);
+    await page.waitForFunction(() => window.__battle.battleEnding.phase === 'history' &&
+      window.__battle.battleEnding.canContinue, null, { timeout: 90000 });
+    await page.locator('#battle-ending-continue').click();
+    await page.waitForFunction(() => window.__battle.state === 'victory');
+    console.log(JSON.stringify({ passed: true, cleanup, limitation: 'Artificially prepared phase and casualties; not a natural battle' }));
+  } else if (process.env.EAST_GATE_MARKER_ONLY === '1') {
     const marker = await page.evaluate(() => eastBreakoutReview.marker());
     assert.deepEqual(marker, { count: 3, marker: 'C', visible: true, radius: marker.objectiveRadius,
       rotation: 0, objectiveRadius: 10, otherMarkers: [false, false] });
@@ -203,7 +238,6 @@ try {
     assert.equal(restoration.reinforcing, false);
     assert.deepEqual(restoration.base, { name: 'C点南侧集结地',
       x: EAST_BREAKOUT.friendlySpawn.x, z: EAST_BREAKOUT.friendlySpawn.z });
-    assert.equal(restoration.baseViewVisible, false, 'the moved spawn keeps its function without its box model');
     assert.equal(restoration.baseAvailable, true, 'the moved spawn remains an infantry deployment choice');
     assert.equal(restoration.formations.filter(unit => unit.type === 'infantry').length, 8);
     assert.equal(restoration.formations.filter(unit => unit.type === 'tank').length, 1);
@@ -216,19 +250,24 @@ try {
       await writeFile(join(process.env.ARTIFACT_DIR, 'east-breakout.json'), JSON.stringify({ restoration, errors }, null, 2));
     }
     const restarted = await page.evaluate(() => eastBreakoutReview.restartSpawnView());
-    assert.equal(restarted.visible, true);
-    assert.equal(restarted.x, restarted.baseX);
-    assert.equal(restarted.z, restarted.baseZ);
+    assert.ok(Number.isFinite(restarted.x) && Number.isFinite(restarted.z));
     console.log(JSON.stringify({ passed: true, phase: 2, infantrySquads: 8, tankSquads: 1, aircraft: restoration.planes, base: restoration.base }));
   } else {
     const range = await page.evaluate(() => eastBreakoutReview.range());
     assert.deepEqual(range, { first: '50 m', second: '60 m', visible: true });
     assert.equal(await page.evaluate(() => eastBreakoutReview.prepare()), 9);
+    await page.waitForFunction(() => document.getElementById('loading').hidden, null, { timeout: 180000 });
     const escape = await page.evaluate(() => eastBreakoutReview.escape());
     console.log(JSON.stringify({ range, escape }));
     assert.equal(escape.phase, 2);
     assert.equal(escape.breakout.strength, 9);
     assert.ok(escape.breakout.escapedIds.length > 0, 'survivors must physically pass the real C gate');
+    assert.deepEqual(escape.escapes.map(({id})=>id),escape.breakout.escapedIds);
+    for (const actor of escape.escapes) {
+      assert.equal(actor.passedGate,true,'the survivor must cross the actual gate');
+      assert.ok(actor.x>=EAST_BREAKOUT.exitX && Math.abs(actor.z-EAST_BREAKOUT.z)<=EAST_BREAKOUT.halfWidth+2,
+        'the survivor must reach the exit outside the map');
+    }
     assert.equal(escape.breakout.killed, 0, 'leaving the map never masquerades as a kill');
     assert.equal(escape.grace, 0);
     assert.ok(escape.owners.every(owner => owner === 'enemy'), 'phase two does not capture or recapture points');
@@ -239,10 +278,20 @@ try {
     }
     const win = await page.evaluate(() => eastBreakoutReview.win());
     const lose = await page.evaluate(() => eastBreakoutReview.lose());
+    await page.waitForFunction(() => document.getElementById('loading').hidden, null, { timeout: 180000 });
+    const cleanup = await page.evaluate(() => eastBreakoutReview.cleanup());
     assert.equal(win.thresholdState,'playing');assert.equal(win.objectiveStatus,'achieved');
     assert.equal(lose.thresholdState,'playing');assert.equal(lose.objectiveStatus,'failed');
-    assert.equal(win.state, 'victory'); assert.equal(win.breakout.killed, 8);
-    assert.equal(lose.state, 'defeat'); assert.equal(lose.breakout.escapedIds.length, 4);
+    assert.equal(win.winner,'friendly'); assert.equal(win.ending.result,'victory'); assert.equal(win.ending.phase,'fade');
+    assert.equal(win.breakout.killed, 8);
+    assert.equal(lose.winner,'enemy'); assert.equal(lose.ending.result,'defeat'); assert.equal(lose.ending.phase,'fade');
+    assert.equal(lose.breakout.escapedIds.length, 4);
+    assert.equal(cleanup.before.state, 'playing'); assert.equal(cleanup.before.objectiveStatus, 'achieved');
+    assert.equal(cleanup.almost.state, 'playing'); assert.equal(cleanup.almost.winner, null);
+    assert.equal(cleanup.winner, 'friendly'); assert.equal(cleanup.ending.result, 'victory');
+    assert.equal(cleanup.ending.phase, 'fade');
+    assert.equal(cleanup.living, cleanup.before.remaining);
+    assert.equal(cleanup.remaining, cleanup.before.remaining);
     if (process.env.ARTIFACT_DIR) await writeFile(join(process.env.ARTIFACT_DIR, 'east-breakout.json'),
       JSON.stringify({ range, escape, win, lose, errors }, null, 2));
   }

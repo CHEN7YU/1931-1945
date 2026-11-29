@@ -28,8 +28,7 @@ try {
     await route.fulfill({ response, body: original + `
 window.__baseSpawnReview = () => ({
   spawns: spawnPoints.filter(point => ['china-base', 'china-garage', 'japan-base'].includes(point.id))
-    .map(point => ({ id: point.id, kind: point.kind, flag: Boolean(baseSpawnViews.get(point.id)?.getObjectByName('spawn-flag')),
-      pole: Boolean(baseSpawnViews.get(point.id)?.getObjectByName('spawn-flagpole')) })),
+    .map(point => ({ id: point.id, kind: point.kind })),
 });
 window.__deploymentFixture = (owned = true) => {
   for (const actor of allies) actor.health = 0;
@@ -124,9 +123,7 @@ window.__deploymentFixture = (owned = true) => {
   for (const id of ['china-base', 'china-garage']) {
     const spawn = baseSpawns.find(point => point.id === id);
     assert.ok(spawn, `${id} must remain available for deployment`);
-    assert.equal(spawn.flag, false); assert.equal(spawn.pole, false);
   }
-  assert.equal(baseSpawns.find(point => point.id === 'japan-base').flag, true);
   await page.screenshot({ path: join(directory, 'spawn-without-flags.png') });
   assert.ok(loadingMusic?.playing && loadingMusic.loading && loadingMusic.time > 0, 'music continues during actual main-module loading');
   await page.waitForFunction(() => document.getElementById('menu-music').paused && document.getElementById('menu-music').currentTime === 0);

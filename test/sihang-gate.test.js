@@ -16,6 +16,21 @@ function ray(world, x, reverse = false) {
   return hits.filter(hit => hit.object.userData.doorIds?.[hit.instanceId]?.startsWith('sihang-warehouse-north-gate'));
 }
 
+test('warehouse gates use the door timber texture without changing the separate dark trim', () => {
+  const scene = new THREE.Scene();
+  const world = makeSihangBattlefield(scene, (kind, color) => {
+    const material = new THREE.MeshStandardMaterial({ color });
+    material.userData.source = kind;
+    return material;
+  });
+  const leaf = world.solids.find(object =>
+    object.userData.doorIds?.some(id => id.startsWith('sihang-warehouse-north-gate')));
+  assert.equal(leaf?.material.userData.source, 'door-timber');
+  const bands = scene.children.find(object => object.isInstancedMesh &&
+    object.material.userData.source === 'timber' && object.count === leaf.count * 3);
+  assert.ok(bands, 'door bands retain their original timber material');
+});
+
 test('warehouse twin doors start closed and actually stop rays and people across the whole doorway, including the meeting seam', () => {
   const { scene, world, gates } = fixture();
   assert.equal(gates.length, 2);

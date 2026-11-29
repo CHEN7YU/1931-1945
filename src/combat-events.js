@@ -69,9 +69,12 @@ export function createCombatEvents() {
         if (![null, 'stone', 'soil', 'wood', 'generic'].includes(kind)) throw new RangeError('Invalid impact material');
         const flesh = data.flesh ?? false;
         if (typeof flesh !== 'boolean' || flesh && (kind || !data.direction)) throw new RangeError('Invalid flesh impact');
+        if (data.targetId != null && (!flesh || typeof data.targetId !== 'string' || !data.targetId))
+          throw new RangeError('Flesh impact target requires a soldier identity');
         const direction = flesh ? point(data.direction) : null;
         if (direction && Math.hypot(direction.x, direction.y, direction.z) < .001) throw new RangeError('Flesh impacts require a nonzero shot direction');
         payload = { source, position: point(data.position), kind, normal: kind ? point(data.normal) : null, flesh, direction };
+        if (data.targetId != null) payload.targetId = data.targetId;
       } else if (type === 'explosion') {
         if (typeof data.sound !== 'boolean') throw new RangeError('Explosion feedback requires an explicit sound policy');
         if (data.radius != null && (!Number.isFinite(data.radius) || data.radius <= 0)) throw new RangeError('Explosion radius must be positive');

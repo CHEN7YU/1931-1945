@@ -4,9 +4,28 @@ import { makeTownLayout, STREET_BLOCK, utilityWireSpans } from '../src/town-layo
 import { circleBlocked, segmentClear, createNavigator, moveGround } from '../src/core.js';
 import { makeBaseSpawns, spawnBlockReason } from '../src/spawns.js';
 import { makeDoors, doorCollider } from '../src/doors.js';
+import { TAIERZHUANG_CARTS } from '../src/battlefield.js';
+import { makeTownPreviewLayout } from '../src/town-preview-layout.js';
 
 const layout = makeTownLayout();
 const navigator = createNavigator(layout.obstacles);
+test('cart footprints clear the nearby building walls and interior fixtures', () => {
+  for (const town of [layout, makeTownPreviewLayout()]) for (const { x, z, rotation } of TAIERZHUANG_CARTS) {
+    const corners = [-.9, .9].flatMap(dx => [-2.8, 1].map(dz => ({
+      x: x + Math.cos(rotation) * dx + Math.sin(rotation) * dz,
+      z: z - Math.sin(rotation) * dx + Math.cos(rotation) * dz,
+    })));
+    const bounds = {
+      minX: Math.min(...corners.map(point => point.x)), maxX: Math.max(...corners.map(point => point.x)),
+      minZ: Math.min(...corners.map(point => point.z)), maxZ: Math.max(...corners.map(point => point.z)),
+    };
+    const intersections = town.pieces.filter(piece => piece.collision && !piece.walkable &&
+      piece.y - piece.h / 2 < 1.3 && piece.y + piece.h / 2 > .05 &&
+      piece.x + piece.w / 2 > bounds.minX && piece.x - piece.w / 2 < bounds.maxX &&
+      piece.z + piece.d / 2 > bounds.minZ && piece.z - piece.d / 2 < bounds.maxZ);
+    assert.deepEqual(intersections.map(piece => piece.id), [], `cart at ${x}, ${z}`);
+  }
+});
 test('overhead wires require two actual utility poles on the same side', () => {
   const poles = layout.streetFixtures.filter(fixture => fixture.kind === 'utility');
   assert.equal(utilityWireSpans(poles).length, 2);

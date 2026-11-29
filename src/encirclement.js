@@ -15,6 +15,8 @@ export const EAST_BREAKOUT = Object.freeze({ x: 56, z: 3, halfWidth: 3.2,
   friendlySpawn: Object.freeze({ x: PREVIEW_OBJECTIVES.find(point => point.id === 'C').x,
     z: PREVIEW_OBJECTIVES.find(point => point.id === 'C').z + 29 }),
   regroupSeconds: 20, announcementInterval: 25, announcements: 3 });
+export const BREAKOUT_CLEANUP_LIMIT = 10;
+export const BREAKOUT_CLEANUP_IDLE_SECONDS = 30;
 export function moveChinaBaseToEastBreakout(spawns) {
   const base = spawns.find(point => point.id === 'china-base');
   if (!base) throw new Error('Second-stage breakout requires the Chinese base spawn');
@@ -179,7 +181,7 @@ export function advanceEncirclement(match, points, formations, dt = 0, { restore
     match.breakout = { initialIds: remnants.map(remnant => remnant.id), strength: remnants.length,
       requiredKills: Math.ceil(remnants.length * 2 / 3), escapeLimit: Math.floor(remnants.length / 3),
       escapedIds: [], killed: 0, elapsed: 0, stage: restoreForces ? 'forming' : 'regroup',
-      reinforcing: restoreForces };
+      reinforcing: restoreForces, cleanupCount: null, cleanupIdleSeconds: 0 };
     for (const unit of formations.filter(unit => unit.team === 'enemy')) {
       unit.respawnEnabled = unit.type === 'plane'; unit.respawnAt = null;
       unit.spawnRetryAt = unit.reinforcementStartedAt = null;
@@ -200,7 +202,18 @@ export function advanceEncirclement(match, points, formations, dt = 0, { restore
     breakout.remaining=remaining;
     breakout.objectiveStatus=breakout.escapedIds.length>breakout.escapeLimit?'failed':
       breakout.killed>=breakout.requiredKills?'achieved':'pending';
-    if(remaining===0)match.winner=breakout.objectiveStatus==='failed'?'enemy':'friendly';
+    if (remaining > BREAKOUT_CLEANUP_LIMIT) {
+      breakout.cleanupCount = null;
+      breakout.cleanupIdleSeconds = 0;
+    } else if (breakout.cleanupCount !== remaining) {
+      breakout.cleanupCount = remaining;
+      breakout.cleanupIdleSeconds = 0;
+    } else {
+      breakout.cleanupIdleSeconds += dt;
+    }
+    if (remaining === 0) match.winner = breakout.objectiveStatus === 'failed' ? 'enemy' : 'friendly';
+    else if (breakout.cleanupIdleSeconds >= BREAKOUT_CLEANUP_IDLE_SECONDS)
+      match.winner = breakout.objectiveStatus === 'failed' ? 'enemy' : 'friendly';
   }
   return match.winner;
 }

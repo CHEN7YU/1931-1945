@@ -5,6 +5,10 @@ const creditNames = { player: '你', ally: '友军', enemy: '日军', environmen
 const causeNames = { fall: '高处坠落', crash: '坠毁', boundary: '脱离战区',
   'tank-crush': '坦克碾压', 'abandoned-squad': '放弃小队' };
 
+export function showFleshImpact(event, firstPersonSoldierId) {
+  return !event.targetId || event.targetId !== firstPersonSoldierId;
+}
+
 function casualtyFeedEntry(event) {
   const source = event.source, attacker = creditNames[source.credit];
   if (!attacker) throw new RangeError('Unknown attack credit');

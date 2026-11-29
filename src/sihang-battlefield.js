@@ -135,6 +135,7 @@ export function makeSihangBattlefield(scene, surface) {
     plaster: surface('plaster', 0xb6ac93, 2),
     dark: surface('brick', 0x363531, 2),
   };
+  const doorTimber = surface('door-timber', 0xd5c8b5);
   const pending = new Map(), standingObstacles = [], standingSolids = [];
   function addObstacle(x, y, z, w, h, d, parent) {
     const obstacle = { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2,
@@ -656,7 +657,7 @@ export function makeSihangBattlefield(scene, surface) {
     northIntact.visible = !breached; northBreached.visible = breached;
   }
   switchNorthWall(false);
-  doorSystem = createDoorWorld(scene, town, obstacles, solids, materials.wood, materials.iron);
+  doorSystem = createDoorWorld(scene, town, obstacles, solids, materials.wood, materials.iron, doorTimber);
   const movementLookup = obstacleLookup(obstacles, 3.5);
   const civiliansFactory = createCivilianCharacterFactory();
   for (let i = 0; i < 36; i++) {

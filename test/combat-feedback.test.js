@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCombatEvents } from '../src/combat-events.js';
-import { attackSourceLabel, deathCauseLabel, deathNoticeText, createCombatFeedback } from '../src/combat-feedback.js';
+import { attackSourceLabel, deathCauseLabel, deathNoticeText, createCombatFeedback, showFleshImpact } from '../src/combat-feedback.js';
 import { SCORE_ICON_PATHS } from '../src/score-icons.js';
 import { KILL_COLUMNS } from '../src/battle-stats.js';
 
@@ -13,6 +13,15 @@ const damage = (overrides = {}) => createCombatEvents().publish('damage',
   { source: source(), target: victim(), amount: 50, health: 50, ...overrides }, 1);
 const casualty = (overrides = {}, time = 1) => createCombatEvents().publish('casualty',
   { source: source(), target: victim(), health: 0, ...overrides }, time);
+
+test('only the controlled first-person soldier suppresses their own blood particles', () => {
+  const event = createCombatEvents().publish('impact', { source: source('enemy'), flesh: true,
+    position: { x: 0, y: 1, z: 0 }, direction: { x: 0, y: 0, z: 1 }, targetId: 's1' }, 1);
+  assert.equal(showFleshImpact(event, 's1'), false);
+  assert.equal(showFleshImpact(event, 's2'), true);
+  assert.equal(showFleshImpact(event, null), true);
+  assert.equal(showFleshImpact({ flesh: true }, 's1'), true);
+});
 
 test('friendly casualties identify the actual weapon instead of hiding their cause', () => {
   const feedback = createCombatFeedback();

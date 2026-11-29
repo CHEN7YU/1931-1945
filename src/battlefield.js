@@ -28,6 +28,11 @@ export const PAVED_AREAS = [[0, 30, 150, 12], [0, -51, 150, 11], [0, 43, 9, 82],
   [-36, 18, 16, 12], [27, 16.5, 14, 13], [-9.5, -34.5, 5, 11],
   [8, -16, 16, 13]];
 
+export const TAIERZHUANG_CARTS = Object.freeze([
+  Object.freeze({ x: 16.5, z: 59, rotation: -.4 }),
+  Object.freeze({ x: -9.5, z: -32, rotation: 0 }),
+]);
+
 export function makeWorld(scene, surface, options = {}) {
   if (options.campaign === 'nanjing') return makeNanjingBattlefield(scene, surface);
   setMapBounds();
@@ -48,6 +53,10 @@ export function makeWorld(scene, surface, options = {}) {
   const roofMat = surface('tiles', 0xb7bec0, 2.5);
   roofMat.side = THREE.DoubleSide;
   const timber = surface('timber', 0x82705b, 2);
+  const ceilingTimber = surface('timber', 0xd4c0a5, 2);
+  ceilingTimber.emissive.setHex(0x9b8064);
+  ceilingTimber.emissiveIntensity = .8;
+  ceilingTimber.emissiveMap = ceilingTimber.map;
   const doorTimber = surface('door-timber', 0xd5c8b5);
   const weatheredPlaster = surface('weathered-plaster', 0xe3dbc9);
   const crateTimber = surface('crate-timber', 0xb5a28a);
@@ -375,6 +384,12 @@ export function makeWorld(scene, surface, options = {}) {
       sceneArt.wallPieces++;
     }
     box(piece.x, piece.y, piece.z, piece.w, piece.h, piece.d, mat, true);
+    if (piece.material === 'floor' && (piece.walkable || piece.id.endsWith('-ceiling'))) {
+      const underside = mesh(new THREE.PlaneGeometry(piece.w, piece.d), ceilingTimber,
+        piece.x, piece.y - piece.h / 2 - .003, piece.z);
+      underside.rotation.x = Math.PI / 2;
+      underside.castShadow = false;
+    }
   }
   const streetLampMetal = new THREE.MeshStandardMaterial({ color: 0x47483f, roughness: .82, metalness: .34 });
   const streetLampGlass = new THREE.MeshStandardMaterial({ color: 0x9b8762, emissive: 0x302514, roughness: .8 });
@@ -626,8 +641,7 @@ export function makeWorld(scene, surface, options = {}) {
     const bounds = new THREE.Box3().setFromObject(group);
     obstacle((bounds.min.x + bounds.max.x) / 2, (bounds.min.z + bounds.max.z) / 2, bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z, 1.2);
   }
-  cart(16.5, 59, -.4);
-  cart(-15, -32, 1.1);
+  for (const { x, z, rotation } of TAIERZHUANG_CARTS) cart(x, z, rotation);
   const scorchCanvas = document.createElement('canvas');
   scorchCanvas.width = scorchCanvas.height = 128;
   const scorchContext = scorchCanvas.getContext('2d');

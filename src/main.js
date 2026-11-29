@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import './style.css';
 import { setLoadingProgress } from './loading-progress.js';
-import { soldierModel, weaponModel, baseSpawnModel, setModelSurfaces } from './world.js';
+import { soldierModel, weaponModel, setModelSurfaces } from './world.js';
 import { makeWorld } from './battlefield.js';
 import { campaignLayout } from './campaign-layout.js';
 import { campaignById } from './campaigns.js';
@@ -116,7 +116,7 @@ import { getPerformanceDiagnostics } from './performance-diagnostics.js';
 import { tankSweptContact, chooseTankEvasion as planTankEvasion } from './tank-infantry.js';
 import { createPresentationView } from './presentation-view.js';
 import { createCombatEvents } from './combat-events.js';
-import { deathCauseLabel, deathNoticeText, createCombatFeedback } from './combat-feedback.js';
+import { deathCauseLabel, deathNoticeText, createCombatFeedback, showFleshImpact } from './combat-feedback.js';
 import { createVehicleRenderer } from './vehicle-renderer.js';
 import { createSimulationClock, SIMULATION_CLOCK } from './simulation-clock.js';
 import { BATTLE_AREA, NANJING_BATTLE_AREA, AIR_BATTLE_AREA, BOUNDARY_RULES, createBoundaryState, advanceBoundary } from './battle-boundary.js';
@@ -1086,14 +1086,6 @@ readFailureContext = () => ({
 });
 stopAfterFailure = releaseMouse;
 const mortarTarget = new THREE.Vector3();
-const baseSpawnViews = new Map();
-for (const point of spawnPoints.filter(point => !nanjingCampaignMode && !sihangCampaignMode && !point.aiOnly && (point.kind === 'base' || point.kind === 'garage'))) {
-  const model = baseSpawnModel(point.team, { showFlag: !['china-base', 'china-garage'].includes(point.id) });
-  model.position.set(point.x, 0, point.z);
-  scene.add(model);
-  baseSpawnViews.set(point.id, model);
-}
-
 function toast(message, duration = 3) {
   $('toast').textContent = message;
   $('toast').style.opacity = '1';
@@ -1667,7 +1659,11 @@ function presentCombatEvents(bornAt = time) {
       }
     } else if (event.type === 'impact') {
       if (event.kind) combatEffects.hit(event, bornAt);
-      else if (event.flesh) combatEffects.blood(position(event.position), position(event.direction), bornAt);
+      else if (event.flesh) {
+        const viewer = controlledSoldier(entities);
+        if (showFleshImpact(event, viewer && !viewer.vehicleId ? viewer.id : null))
+          combatEffects.blood(position(event.position), position(event.direction), bornAt);
+      }
       else renderImpact(position(event.position), bornAt);
     } else if (event.type === 'explosion') {
       combatEffects.explosion(position(event.position), bornAt, event.radius, event.style, event.surface ?? null);
@@ -1853,7 +1849,6 @@ function interactVehicle() {
 }
 
 function resetSpawns() {
-  for (const model of baseSpawnViews.values()) model.visible = true;
   spawnPoints = benchmark?.diagnostic ? diagnosticSpawns(benchmark.scenario)
     : sihangCampaignMode ? sihangSpawns() : nanjingCampaignMode ? [...NANJING_SPAWNS]
       : encirclementMode ? encirclementSpawns() : [...makeBaseSpawns(), ...stagingSpawns(), ...japaneseArmorSpawns()];
@@ -3459,7 +3454,7 @@ function hurt(actor, damage, source, weaponKind = 'rifle', hitZone = null, hitDi
         recordBloodStain(actor, sample.hit, sample.travel, time, name => character.sampleBloodBone(actor, time, name));
       }
       if (meleeOrigin) combatEvents.publish('impact', {
-        position: sample.hit.point, kind: null, flesh: true, direction: sample.travel, source,
+        position: sample.hit.point, kind: null, flesh: true, direction: sample.travel, source, targetId: actor.id,
       }, time);
     } catch (error) {
       recoverBloodEffect(error, 'soldier-blood');
@@ -4086,7 +4081,7 @@ function fire() {
       if (shellSurface) explode(end, TYPES.tank.damage, 11, source, 'explosion', shellSurface);
     } else if (hit) {
       const actor = hit.object.userData.actor;
-      const impact = actor ? { position: end, kind: null, flesh: true, direction: travel }
+      const impact = actor ? { position: end, kind: null, flesh: true, direction: travel, targetId: actor.id }
         : captureImpact(hit, end.clone().sub(muzzle).normalize());
       combatEvents.publish('impact', { ...impact, source }, time);
       world.breakWindow?.(hit.object);
@@ -4276,7 +4271,7 @@ function fireAutomaticShot(transport, shot, source, start, yaw, pitch, aircraft 
   }
   if (!hit) return;
   const actor = hit.object.userData.actor;
-  const impact = actor ? { position: end, kind: null, flesh: true, direction: travel } : captureImpact(hit, travel);
+  const impact = actor ? { position: end, kind: null, flesh: true, direction: travel, targetId: actor.id } : captureImpact(hit, travel);
   combatEvents.publish('impact', { ...impact, source }, time);
   world.breakWindow?.(hit.object);
   const damageKind = settings.antiAircraft ? 'anti-aircraft-gun' : aircraft ? 'aircraft-gun' : 'rifle';
@@ -6385,7 +6380,7 @@ function updateAI(dt) {
       const candidates = [0, -.5, -.85, .5].flatMap(dz => [0, -.65, .65, -1.3, 1.3].map(dx =>
         ({ ...goal, x: goal.x + dx, z: goal.z + dz })));
       const post = candidates.find(point =>
-        !circleBlocked(point.x, point.z, .46, world.obstacles, point.y) &&
+        !circleBlocked(point.x, point.z, .46, groundCollision.at(point.x, point.z), point.y) &&
         claimed.every(other => Math.hypot(point.x - other.x, point.z - other.z) > 1.4) &&
         postureFireLine(actor, point, 'standing', aim));
       duty.firePost = { ...(post ?? goal), breached };
@@ -7839,9 +7834,7 @@ function updateObjectives(dt) {
       : '日军夺回A点 · 补给恢复，增援间隔17秒', 6);
   }
   if (encirclementMode && phase !== encirclement.phase) {
-    const movedSpawn=moveChinaBaseToEastBreakout(spawnPoints);
-    const spawnView = baseSpawnViews.get(movedSpawn.id);
-    if (spawnView) spawnView.visible = false;
+    moveChinaBaseToEastBreakout(spawnPoints);
     assaultAssignmentAt = Infinity;
     for (const formation of formations.filter(unit => unit.team === 'friendly'))
       formation.breakoutDuty = 'intercept';

@@ -73,10 +73,51 @@ test('ground crews count but airborne pilots do not; stale point ownership never
   advanceEncirclement(f.match, f.points, f.formations);
   assert.equal(f.match.breakout.strength, 4);
   for (const point of f.points) point.owner = 'enemy';
-  assert.equal(advanceEncirclement(f.match, f.points, f.formations, 100), null);
+  assert.equal(advanceEncirclement(f.match, f.points, f.formations, 29), null);
   assert.equal(f.match.enemyControlSeconds, 0);
   assert.equal(f.match.breakout.stage, 'breakout');
   assert.ok(EAST_BREAKOUT.regroupSeconds > 0);
+});
+
+test('cleanup settles after 30 simulated seconds with at most ten unchanged ground enemies', () => {
+  const f = fixture(30);
+  for (const actor of f.members.slice(0, 20)) actor.health = 0;
+  assert.equal(advanceEncirclement(f.match, f.points, f.formations, 0), null);
+  assert.equal(f.match.breakout.objectiveStatus, 'achieved');
+  assert.equal(advanceEncirclement(f.match, f.points, f.formations, 29.99), null);
+  assert.equal(advanceEncirclement(f.match, f.points, f.formations, 0), null);
+  f.members[20].health = 0;
+  assert.equal(advanceEncirclement(f.match, f.points, f.formations, .01), null);
+  assert.equal(f.match.breakout.cleanupIdleSeconds, 0);
+  assert.equal(advanceEncirclement(f.match, f.points, f.formations, 29.99), null);
+  assert.equal(advanceEncirclement(f.match, f.points, f.formations, .01), 'friendly');
+  assert.equal(f.match.breakout.remaining, 9);
+  assert.equal(f.match.breakout.killed, 21);
+  assert.equal(f.members[21].health, 100, 'settlement must not kill the surviving soldiers');
+});
+
+test('cleanup waits above ten and during restoration, awards pending objectives and preserves failure', () => {
+  const above = fixture(11);
+  assert.equal(advanceEncirclement(above.match, above.points, above.formations, 100), null);
+  assert.equal(above.match.breakout.cleanupIdleSeconds, 0);
+  above.members[0].health = 0;
+  assert.equal(advanceEncirclement(above.match, above.points, above.formations, 100), null);
+  assert.equal(above.match.breakout.objectiveStatus, 'pending');
+  assert.equal(advanceEncirclement(above.match, above.points, above.formations, 29.99), null);
+  assert.equal(advanceEncirclement(above.match, above.points, above.formations, .01), 'friendly');
+  assert.equal(above.match.breakout.killed, 1);
+  assert.equal(above.match.breakout.remaining, 10);
+  assert.equal(above.members[1].health, 100);
+  const failed = fixture(12);
+  for (const actor of failed.members.slice(0, 5)) recordEncirclementEscape(failed.match, actor.id);
+  advanceEncirclement(failed.match, failed.points, failed.formations, 0);
+  assert.equal(failed.match.breakout.objectiveStatus, 'failed');
+  assert.equal(advanceEncirclement(failed.match, failed.points, failed.formations, 30), 'enemy');
+  const forming = fixture(3);
+  forming.match = createEncirclement();
+  advanceEncirclement(forming.match, forming.points, forming.formations, 0, { restoreForces: true });
+  assert.equal(advanceEncirclement(forming.match, forming.points, forming.formations, 100), null);
+  assert.equal(forming.match.breakout.cleanupIdleSeconds, 0);
 });
 
 test('second-stage restoration cannot win on the old small denominator and retains kills made during assembly',()=>{
