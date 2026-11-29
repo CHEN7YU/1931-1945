@@ -2712,10 +2712,11 @@ export function makeNanjingBattlefield(scene, surface) {
     !mesh.isInstancedMesh && !mesh.isSkinnedMesh && !Array.isArray(mesh.material) && !mesh.material.transparent)];
   const staticRendering = batchStaticScene(scene, [...new Set([...residentialMeshes, ...masonryMeshes])]);
   staticRendering.masonrySources = masonryMeshes.length;
-  const glassGroups = new Map(), glassRecords = new WeakMap();
+  const glassGroups = new Map(), glassRecords = new WeakMap(), glassBatchCellSize = 32;
   scene.updateMatrixWorld(true);
   for (const pane of residentialWindows) {
-    const key = `${pane.userData.residentialId}:${pane.userData.windowFace}`;
+    const matrix = pane.matrixWorld.elements;
+    const key = `${Math.floor(matrix[12] / glassBatchCellSize)}:${Math.floor(matrix[14] / glassBatchCellSize)}`;
     if (!glassGroups.has(key)) glassGroups.set(key, []);
     glassGroups.get(key).push(pane);
   }

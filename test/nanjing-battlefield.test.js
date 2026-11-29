@@ -982,7 +982,8 @@ test('Nanjing battlefield provides its own gate, river crossings, dock, ferries 
     return values;
   }).sort();
   const originalGlass = world.landmarks.residentialWindows.map(pane => matrixKey(pane.matrixWorld)).sort();
-  assert.ok(glassBatches.length < originalGlass.length);
+  assert.ok(glassBatches.length < originalGlass.length / 4,
+    'nearby house windows share spatial batches while retaining per-pane breakage');
   assert.deepEqual(glassMatrices(), originalGlass);
   const windowRay = new THREE.Raycaster();
   for (const home of world.landmarks.residentialBuildings) {
