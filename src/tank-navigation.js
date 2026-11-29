@@ -26,12 +26,12 @@ function trafficObstacles(vehicle, vehicles, protectedInfantry = []) {
   })];
 }
 
-export function createTankNavigation(obstacles) {
+export function createTankNavigation(obstacles, bounds) {
   const views = new Map();
   let staticNavigate = null;
   const prepareView = (vehicle, traffic) => {
     const source = [...obstacles, ...traffic];
-    const view = { source, traffic, navigate: createNavigator(source, 1.5, navigationClearance) };
+    const view = { source, traffic, navigate: createNavigator(source, 1.5, navigationClearance, bounds) };
     views.set(vehicle.id, view);
     return view;
   };
@@ -39,11 +39,11 @@ export function createTankNavigation(obstacles) {
     prepare(vehicles) {
       for (const vehicle of vehicles) if (vehicle.variant === CHI_HA.id && !views.has(vehicle.id))
         prepareView(vehicle, trafficObstacles(vehicle, vehicles));
-      if (views.size) staticNavigate ??= createNavigator(obstacles, 1.5, navigationClearance);
+      if (views.size) staticNavigate ??= createNavigator(obstacles, 1.5, navigationClearance, bounds);
     },
     canSpawn(position, vehicles) {
       return !circleBlocked(position.x, position.z, navigationClearance,
-        [...obstacles, ...trafficObstacles({ id: null }, vehicles)]);
+        [...obstacles, ...trafficObstacles({ id: null }, vehicles)], 0, 1.75, bounds);
     },
     pathTo(vehicle, goal, vehicles, protectedInfantry = []) {
       const ids = new Set(vehicles.map(other => other.id));
@@ -67,12 +67,12 @@ export function createTankNavigation(obstacles) {
       view.stats = { ...view.navigate.stats, trafficPolicy: 'avoid' };
       if (vehicles.some(other => other.id !== vehicle.id && movingArmor(other) &&
         Math.hypot(other.position.x - vehicle.position.x, other.position.z - vehicle.position.z) <= 12)) {
-        staticNavigate ??= createNavigator(obstacles, 1.5, navigationClearance);
+        staticNavigate ??= createNavigator(obstacles, 1.5, navigationClearance, bounds);
         const convoy = staticNavigate(vehicle.position, goal);
         const stationary = trafficObstacles(vehicle, vehicles.filter(other => !movingArmor(other)), protectedInfantry);
         let from = vehicle.position;
         const usable = convoy.length > 0 && convoy.every(point => {
-          const clear = segmentClear(from, point, navigationClearance, stationary);
+          const clear = segmentClear(from, point, navigationClearance, stationary, null, 0, 1.75, bounds);
           from = point;
           return clear;
         });
@@ -85,7 +85,8 @@ export function createTankNavigation(obstacles) {
       return path;
     },
     canTravel(vehicle, from, to, vehicles, protectedInfantry = []) {
-      return segmentClear(from, to, navigationClearance, [...obstacles, ...trafficObstacles(vehicle, vehicles, protectedInfantry)]);
+      return segmentClear(from, to, navigationClearance, [...obstacles, ...trafficObstacles(vehicle, vehicles, protectedInfantry)],
+        null, 0, 1.75, bounds);
     },
     stats(vehicle) { const stats = views.get(vehicle.id)?.stats; return stats ? { ...stats } : null; },
     move(vehicle, dx, dz, vehicles, protectedInfantry = []) {
@@ -104,11 +105,11 @@ export function createTankNavigation(obstacles) {
         vehicle.ai.trafficYieldId = yielding.id;
         const reverse = Math.hypot(dx, dz) * .55;
         moveGround(position, Math.sin(vehicle.heading) * reverse, Math.cos(vehicle.heading) * reverse,
-          CHI_HA.clearance, [...obstacles, ...traffic]);
+          CHI_HA.clearance, [...obstacles, ...traffic], bounds);
         return { yielding: true, reversing: true };
       }
       vehicle.ai.trafficYieldId = null;
-      moveGround(position, dx, dz, CHI_HA.clearance, [...obstacles, ...traffic]);
+      moveGround(position, dx, dz, CHI_HA.clearance, [...obstacles, ...traffic], bounds);
       return { yielding: false, reversing: false };
     },
     refreshMany(regions) {

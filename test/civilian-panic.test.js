@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { CIVILIAN_PANIC_MEMORY, CIVILIAN_PANIC_RADIUS, frightenCivilian, isCivilianNearCombat } from '../src/civilian-panic.js';
 import { civilianEscapeSpeed } from '../src/civilian-panic.js';
 import { civilianPaceMultiplier } from '../src/civilian-crowd.js';
-import { CIVILIAN_BAYONET_SPRINT_SPEED } from '../src/bayonet.js';
+import { CIVILIAN_BAYONET_SPRINT_SPEED, CIVILIAN_BAYONET_JOG_SPEED } from '../src/bayonet.js';
 
 test('residents flee at an urgent pace before panic and accelerate when frightened', () => {
   for (const age of ['adult', 'child', 'elderly']) {
     const previous = { adult: 2.2, child: 1.9, elderly: 1.7 }[age];
-    assert.ok(civilianEscapeSpeed(age, false) / previous >= 1.2);
-    assert.ok(civilianEscapeSpeed(age, false) / previous < 1.25, 'increase urgency moderately rather than sprinting everyone');
+    assert.ok(civilianEscapeSpeed(age, false) > previous);
+    assert.ok(civilianEscapeSpeed(age, false) / previous < 1.15, 'keep a modest urgent pace rather than sprinting everyone');
     assert.ok(civilianEscapeSpeed(age, true) > civilianEscapeSpeed(age, false));
   }
   assert.throws(() => civilianEscapeSpeed('unknown', false), TypeError);
@@ -20,6 +20,7 @@ test('an unobstructed bayonet sprint can close on every civilian escape pace', (
     for (let id = 0; id < 180; id++) for (let time = 0; time <= 100; time += .5) {
       const speed = civilianEscapeSpeed(age, true) * civilianPaceMultiplier(id, time);
       assert.ok(CIVILIAN_BAYONET_SPRINT_SPEED > speed);
+      assert.ok(CIVILIAN_BAYONET_JOG_SPEED > speed, 'a tired pursuer still closes on a fleeing resident');
     }
   }
 });

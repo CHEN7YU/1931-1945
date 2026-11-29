@@ -15,6 +15,9 @@ import { advanceOwnedWeapons } from '../src/weapon-simulation.js';
 import { damageForTarget } from '../src/combat-targets.js';
 import { moveGround, circleBlocked, segmentClear } from '../src/core.js';
 import { createTankNavigation } from '../src/tank-navigation.js';
+import { EAST_BREAKOUT } from '../src/encirclement.js';
+import { BATTLE_AREA } from '../src/battle-boundary.js';
+import { makeTownPreviewLayout } from '../src/town-preview-layout.js';
 
 function fixture() {
   const registry = createEntityRegistry(), formation = japaneseArmorRoster()[0];
@@ -36,6 +39,50 @@ function context(crew, extra = {}) {
     safeToFire: () => true, pathTo: (from, to) => [to],
     move: (p, dx, dz) => { p.x += dx; p.z += dz; }, ...extra };
 }
+
+test('a breakout tank drives off the eastern terrain before its crew escapes', () => {
+  const { vehicle, crew } = fixture();
+  vehicle.position.set(58, 0, EAST_BREAKOUT.z);
+  vehicle.heading = -Math.PI / 2;
+  const obstacles = [...makeTownPreviewLayout().obstacles,
+    { minX: 110.93, maxX: 125.07, minZ: -9.07, maxZ: 5.07, height: 8 }];
+  const navigation = createTankNavigation(obstacles), vehicles = [vehicle];
+  const exitNavigation = createTankNavigation(obstacles, EAST_BREAKOUT.armorBounds);
+  const objective = { x: EAST_BREAKOUT.x, z: EAST_BREAKOUT.z };
+  const ctx = context(crew, { canFire: false, targets: [], objective,
+    destination: { x: EAST_BREAKOUT.destinationX, z: EAST_BREAKOUT.z },
+    pathTo: (from, goal) => (from.x >= BATTLE_AREA.maxX ? exitNavigation : navigation).pathTo(vehicle, goal, vehicles),
+    canTravel: (from, to) => (from.x >= BATTLE_AREA.maxX ? exitNavigation : navigation).canTravel(vehicle, from, to, vehicles),
+    move: (position, dx, dz) => (position.x >= BATTLE_AREA.maxX ? exitNavigation : navigation).move(vehicle, dx, dz, vehicles) });
+  let crossed = false;
+  for (let frame = 1; frame <= 1200; frame++) {
+    if (vehicle.position.x >= BATTLE_AREA.maxX)
+      ctx.destination = { x: EAST_BREAKOUT.armorDestinationX, z: EAST_BREAKOUT.z };
+    advanceChiHaAI(vehicle, .1, frame / 10, ctx);
+    if (vehicle.position.x >= BATTLE_AREA.maxX)
+      assert.equal(circleBlocked(vehicle.position.x, vehicle.position.z, CHI_HA.clearance, obstacles,
+        0, 1.75, EAST_BREAKOUT.armorBounds), false, 'the hull must not pass through the eastern obstacle');
+    if (vehicle.position.x >= EAST_BREAKOUT.armorExitX) { crossed = true; break; }
+  }
+  assert.ok(crossed, `tank stopped before leaving the terrain at ${vehicle.position.x}`);
+  assert.ok(vehicle.position.x - Math.hypot(CHI_HA.length / 2, CHI_HA.width / 2) > 400);
+});
+
+test('the extended breakout corridor still blocks armor on real obstacles', () => {
+  const { vehicle } = fixture();
+  vehicle.position.set(145, 0, EAST_BREAKOUT.z);
+  vehicle.ai = {};
+  const obstacle = { minX: 152, maxX: 154, minZ: -2, maxZ: 8, height: 5 };
+  const navigation = createTankNavigation([obstacle], EAST_BREAKOUT.armorBounds);
+  assert.equal(createTankNavigation([obstacle]).canSpawn(vehicle.position, []), false);
+  assert.equal(navigation.canSpawn(vehicle.position, []), true);
+  for (let frame = 0; frame < 60; frame++)
+    navigation.move(vehicle, .2, 0, [vehicle]);
+  assert.ok(vehicle.position.x > 145);
+  assert.ok(vehicle.position.x <= obstacle.minX - CHI_HA.clearance);
+  assert.equal(circleBlocked(vehicle.position.x, vehicle.position.z, CHI_HA.clearance, [obstacle],
+    0, 1.75, EAST_BREAKOUT.armorBounds), false);
+});
 
 test('a visible artillery position outranks closer infantry, but occlusion and destruction restore normal targets', () => {
   const { vehicle, crew } = fixture();

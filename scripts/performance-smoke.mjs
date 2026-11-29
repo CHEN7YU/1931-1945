@@ -27,14 +27,21 @@ try {
   if (map === 'nanjing') url.searchParams.set('campaign', map);
   await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 60000 });
   assert.equal(await page.locator('#menu [data-performance-diagnostics]').isChecked(), false);
-  await page.locator('#menu').waitFor({ state: 'visible', timeout: 120000 });
-  await page.evaluate(() => document.querySelector('#menu [data-performance-diagnostics]').click());
   if (map === 'nanjing') {
     await page.waitForFunction(() => window.__battle?.state === 'menu', null, { timeout: 120000 });
     await deployFromMenu(page);
+    await page.waitForFunction(() => window.__battle?.state === 'playing', null, { timeout: 120000 });
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => window.__battle?.state === 'pause', null, { timeout: 10000 });
+    await page.locator('#pause-settings > summary').click();
+    await page.locator('#pause-settings [data-performance-diagnostics]').check();
+    await page.locator('#resume').click();
+    await page.waitForFunction(() => window.__battle?.state === 'playing', null, { timeout: 10000 });
   } else {
+    await page.locator('#menu').waitFor({ state: 'visible', timeout: 120000 });
+    await page.evaluate(() => document.querySelector('#menu [data-performance-diagnostics]').click());
     await page.locator('#confirm-campaign').click();
-  await continueIdentitySelection(page);
+    await continueIdentitySelection(page);
     await page.locator('#redeploy-choices [data-type="infantry"]').click();
     await page.locator('#confirm-deploy').click();
   }
@@ -61,7 +68,11 @@ try {
   assert.ok(reports.some(body => body.windows.some(window => window.frames > 20 && window.context.allies > 0)));
   const scopes = new Set(reports.flatMap(body => body.windows.flatMap(window => Object.keys(window.scopes))));
   for (const name of ['ai', 'presentation', 'render', 'player', 'vehicles', 'motion']) assert.ok(scopes.has(name), name);
-  await page.evaluate(() => document.querySelector('#pause [data-performance-diagnostics], #menu [data-performance-diagnostics]').click());
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.__battle?.state === 'pause', null, { timeout: 10000 });
+  if (!await page.locator('#pause-settings').evaluate(element => element.open))
+    await page.locator('#pause-settings > summary').click();
+  await page.locator('#pause-settings [data-performance-diagnostics]').uncheck();
   const before = reports.length;
   await page.waitForTimeout(6000);
   assert.equal(reports.length, before, 'opt-out must stop new uploads');
@@ -71,9 +82,12 @@ try {
     note: live ? 'Live deployment verification session only; no private feedback created.' :
       'Mocked browser receipts only; no player report or contact data written to production.' }));
 } catch (error) {
-  console.error(JSON.stringify({ errors, loading: await page.locator('#loading').textContent(),
-    state: await page.evaluate(() => ({ state: window.__battle?.state,
-      diagnostics: window.__battle?.performanceDiagnostics, hidden: document.hidden,
-      localPreference: localStorage.getItem('shanhe.performance-diagnostics.v1') })) }));
+  const state = await page.evaluate(() => ({
+    loading: document.querySelector('#loading')?.textContent ?? null,
+    state: window.__battle?.state,
+    diagnostics: window.__battle?.performanceDiagnostics, hidden: document.hidden,
+    localPreference: localStorage.getItem('shanhe.performance-diagnostics.v1'),
+  }));
+  console.error(JSON.stringify({ errors, ...state }));
   throw error;
 } finally { await browser.close(); }

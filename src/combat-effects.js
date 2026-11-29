@@ -252,7 +252,8 @@ export function createCombatEffects(scene, camera, groundHeight, isGround = () =
       lastExplosion = { time, style, radius, position: position.toArray(), rendered: visible,
         surface: surface ? { kind: surface.kind, normal: { ...surface.normal } } : null };
       const aftermath = ['aircraft-bomb', 'tank-shell', 'explosive-pack', 'mortar', 'grenade-discharger', 'grenade'].includes(style);
-      if (aftermath && (surface ? surface.kind === 'soil'
+      if (aftermath && (surface ? surface.kind === 'soil' || surface.kind === 'stone' && surface.normal.y > .7 &&
+        Math.abs(position.y - groundHeight(position.x, position.z)) <= .4
         : Math.abs(position.y - groundHeight(position.x, position.z)) <= .4) && isGround(position.x, position.z)) {
         bombAftermath.add(position, time, style);
       }

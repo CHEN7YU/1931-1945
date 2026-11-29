@@ -938,8 +938,88 @@ test('Nanjing battlefield provides its own gate, river crossings, dock, ferries 
   assert.ok(world.civilians.every(civilian =>
     civilian.userData.civilianDetail.hands === 'palm-four-fingers-thumb' &&
     civilian.userData.civilianDetail.feet === 'shoe-sole-toe'));
-  assert.equal(world.flags.length, 1, 'only the castle interior is a capture point; the dock is a mission location');
+  assert.deepEqual(world.objectives.filter(point => point.capturePoint).map(point => point.id), ['gate']);
+  assert.equal(world.flags.length, 0, 'capture rules do not require a freestanding flag');
+  const { gates, flags } = world.landmarks.gatehouse;
+  const mainGate = gates.find(gate => gate.main);
+  assert.equal(flags.length, 2);
+  assert.ok(flags[0].position.x < 0 && flags[1].position.x > 0);
+  for (const flag of flags) {
+    const [pole, cloth] = flag.children;
+    assert.equal(flag.parent, scene);
+    assert.equal(flag.position.y, mainGate.height);
+    assert.ok(Math.abs(flag.position.z - mainGate.z) < mainGate.depth / 2);
+    assert.ok(pole.geometry.parameters.height > 7);
+    assert.equal(cloth.userData.flag.nation, 'ROC');
+    assert.ok(!world.solids.includes(pole) && !world.solids.includes(cloth));
+    const vertices = cloth.geometry.attributes.position;
+    const before = vertices.array.slice();
+    world.updateFlag(1.2);
+    assert.notDeepEqual(vertices.array, before);
+    for (let vertex = 0; vertex < vertices.count; vertex++) {
+      if (vertices.getX(vertex) !== 0) continue;
+      assert.equal(vertices.getY(vertex), before[vertex * 3 + 1]);
+      assert.equal(vertices.getZ(vertex), 0);
+    }
+    world.updateFlag(0);
+  }
   assert.equal(world.ferries.length, 5);
+  assert.equal(world.landmarks.westGateFlags.length, 2);
+  assert.ok(world.landmarks.westGateFlags.every(flag =>
+    flag.position.y === world.landmarks.wallWalk.height && flag.children[0].geometry.parameters.height === 10));
+  assert.ok(world.landmarks.westGateFlags[0].position.z < NANJING_WEST_GATE_Z &&
+    world.landmarks.westGateFlags[1].position.z > NANJING_WEST_GATE_Z);
+  scene.updateMatrixWorld(true);
+  let emptyWindows = 0, glazedWindows = 0;
+  const glassBatches = scene.children.filter(mesh => mesh.userData.nanjingFeature === 'residential-glass-batch');
+  const matrixKey = matrix => [...new Float32Array(matrix.elements)].join(',');
+  const glassMatrices = () => glassBatches.flatMap(batch => {
+    const matrix = new THREE.Matrix4(), values = [];
+    for (let index = 0; index < batch.count; index++) {
+      batch.getMatrixAt(index, matrix);
+      values.push(matrixKey(matrix));
+    }
+    return values;
+  }).sort();
+  const originalGlass = world.landmarks.residentialWindows.map(pane => matrixKey(pane.matrixWorld)).sort();
+  assert.ok(glassBatches.length < originalGlass.length);
+  assert.deepEqual(glassMatrices(), originalGlass);
+  const windowRay = new THREE.Raycaster();
+  for (const home of world.landmarks.residentialBuildings) {
+    const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), home.facing * Math.PI / 2);
+    const tangent = new THREE.Vector3(.2, .1, 0).applyQuaternion(rotation);
+    const houseSolids = world.solids.filter(mesh => mesh.userData.residentialId === home.id);
+    for (const opening of home.windows) {
+      const normal = new THREE.Vector3(0, 0, opening.face).applyQuaternion(rotation);
+      const through = opening.position.clone().add(tangent);
+      windowRay.set(through.clone().addScaledVector(normal, .8), normal.clone().negate());
+      windowRay.far = 1.4;
+      const before = windowRay.intersectObjects(houseSolids, false);
+      if (opening.pane) {
+        glazedWindows++;
+        assert.equal(before[0]?.object, opening.pane, `${home.id} glass has a real opening behind it`);
+        assert.equal(world.breakWindow(opening.pane), true);
+        assert.equal(world.breakWindow(opening.pane), false);
+        if (glazedWindows === 1) {
+          const remaining = [...originalGlass];
+          remaining.splice(remaining.indexOf(matrixKey(opening.pane.matrixWorld)), 1);
+          assert.deepEqual(glassMatrices(), remaining, 'shattering removes only the struck pane from rendering');
+        }
+      } else {
+        emptyWindows++;
+      }
+      assert.equal(windowRay.intersectObjects(houseSolids, false).length, 0,
+        `${home.id} window must not be backed by masonry`);
+      assert.ok(!world.obstacles.some(obstacle => through.x > obstacle.minX && through.x < obstacle.maxX &&
+        through.z > obstacle.minZ && through.z < obstacle.maxZ &&
+        through.y > obstacle.minY && through.y < obstacle.height), `${home.id} window has no invisible wall`);
+    }
+  }
+  assert.ok(emptyWindows > 0 && glazedWindows > 0, 'city mixes empty and glazed window frames');
+  assert.equal(glassMatrices().length, 0);
+  world.resetCampaign();
+  assert.ok(world.landmarks.residentialWindows.every(pane => pane.visible && pane.raycast === THREE.Mesh.prototype.raycast));
+  assert.deepEqual(glassMatrices(), originalGlass, 'campaign reset restores every pane to its original position');
   assert.equal(world.civilians.length, 180);
   const streetResidents = world.civilians.filter(person => person.userData.streetLife);
   assert.equal(streetResidents.length, 10);
@@ -1140,7 +1220,7 @@ test('wall-side blocks show open bomb-damaged roofs, dark flush scars and twelve
 });
 
 test('later friendly reinforcements spawn inside the northern wall without moving opening defenses', () => {
-  const world = makeNanjingBattlefield(new THREE.Scene(), () => new THREE.MeshStandardMaterial());
+  const scene = new THREE.Scene(), world = makeNanjingBattlefield(scene, () => new THREE.MeshStandardMaterial());
   const spawn = NANJING_SPAWNS.find(point => point.id === 'nanjing-gate');
   assert.ok(spawn.z > world.landmarks.gatehouse.gates[0].z + NANJING_GATE_TUNNEL.depth / 2);
   assert.ok(spawn.z < 0);
@@ -1157,8 +1237,10 @@ test('later friendly reinforcements spawn inside the northern wall without movin
   const capture = world.objectives.find(point => point.id === 'gate');
   assert.ok(capture.x < 0 && capture.z === NANJING_COURTYARDS[1].centerZ);
   assert.equal(circleBlocked(capture.x, capture.z, .42, world.obstacles), false);
-  assert.ok(world.flags.some(flag => Math.abs(flag.position.x - capture.x - .9) < .001 &&
-    flag.position.z === capture.z));
+  const marker = scene.children.find(object => object.userData.nanjingFeature === 'gate-capture-boundary');
+  assert.equal(marker.position.x, capture.x);
+  assert.equal(marker.position.z, capture.z);
+  assert.equal(marker.geometry.parameters.outerRadius, capture.radius);
 });
 
 test('the northern counterattack spawn supports a full squad on real masonry and connects to both wall walks and ramps', () => {

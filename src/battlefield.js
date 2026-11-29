@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { makeTownLayout } from './town-layout.js';
+import { makeTownLayout, utilityWireSpans } from './town-layout.js';
 import { BRIDGE as DEFAULT_BRIDGE, RIVER, bridgeGroundHeight, riverBedHeight, configureWalkSupport } from './ground.js';
 import { OBJECTIVES, setMapBounds } from './core.js';
 import { dryRiverGeometry, dryRiverDetails, crackedSiltTexture, siltPatchGeometry } from './dry-river.js';
@@ -398,19 +398,14 @@ export function makeWorld(scene, surface, options = {}) {
       sceneArt.cityInfrastructure.streetLamps++;
     }
   }
-  for (const side of [-1, 1]) {
-    const poles = (town.streetFixtures ?? []).filter(fixture => fixture.kind === 'utility' &&
-      Math.sign(fixture.x) === side).sort((a, b) => a.z - b.z);
-    for (let index = 1; index < poles.length; index++) {
-      const a = poles[index - 1], b = poles[index];
-      for (const offset of [-.68, 0, .68]) {
-        const x = (a.x + b.x) / 2 + offset;
-        const midZ = (a.z + b.z) / 2;
-        beam([x, 5.16, a.z], [x, 4.92, midZ], .018, iron);
-        beam([x, 4.92, midZ], [x, 5.16, b.z], .018, iron);
-      }
-      sceneArt.cityInfrastructure.overheadWireSpans++;
+  for (const [a, b] of utilityWireSpans(town.streetFixtures ?? [])) {
+    for (const offset of [-.68, 0, .68]) {
+      const ax = a.x + offset, bx = b.x + offset, midX = (ax + bx) / 2;
+      const midZ = (a.z + b.z) / 2;
+      beam([ax, 5.16, a.z], [midX, 4.92, midZ], .018, iron);
+      beam([midX, 4.92, midZ], [bx, 5.16, b.z], .018, iron);
     }
+    sceneArt.cityInfrastructure.overheadWireSpans++;
   }
   for (const patch of streetGrimePatches(town)) {
     const decal = mesh(grimePatchGeometry(patch), wallGrime, patch.x, patch.y, patch.z);
@@ -647,14 +642,14 @@ export function makeWorld(scene, surface, options = {}) {
     object.rotation.x = -Math.PI / 2;
     object.castShadow = false;
   }
-  for (const z of [68, 40, 8, -36, -66]) {
-    const poleX = z < -20 ? 11.8 : 3.9;
+  const roadsidePoles = [68, 40, 8, -36, -66].map(z => ({ x: z < -20 ? 11.8 : 3.9, z }));
+  for (const { x: poleX, z } of roadsidePoles) {
     const pole = cylinder(poleX, 5, z, .12, 10, timber);
     solids.push(pole); obstacle(poleX, z, .24, .24, 10);
     box(poleX, 8.9, z, 2.1, .15, .15, timber);
     for (const x of [poleX - .8, poleX + .8]) {
       cylinder(x, 9.14, z, .085, .22, stone);
-      if (z !== -66) {
+      if (roadsidePoles.some(pole => pole.x === poleX && pole.z === z - 28)) {
         const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(x, 9.2, z), new THREE.Vector3(x, 7.5, z - 14), new THREE.Vector3(x, 9.2, z - 28));
         mesh(new THREE.TubeGeometry(curve, 12, .018, 3, false), iron, 0, 0, 0);
       }

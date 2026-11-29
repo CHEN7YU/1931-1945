@@ -93,11 +93,10 @@ export function openingSourceHiddenByCover(source, eye, groundHeight) {
     return near > 0 && far < 1;
   };
   const ground = groundHeight(source.x, source.z);
-  return (source.cover ?? []).some(box => {
-    for (const x of [-.8, .8]) for (const y of [0, 2.4]) for (const z of [-.8, .8])
-      if (!intersects({ x: source.x + x, y: ground + y, z: source.z + z }, box)) return false;
-    return true;
-  });
+  for (const x of [-.8, .8]) for (const y of [0, 2.4]) for (const z of [-.8, .8])
+    if (!(source.cover ?? []).some(box =>
+      intersects({ x: source.x + x, y: ground + y, z: source.z + z }, box))) return false;
+  return (source.cover ?? []).length > 0;
 }
 
 export function prepareOpeningCivilian(civilian, sources, peers, isVisible, canSpawn, groundHeight, evacuationInProgress = false) {

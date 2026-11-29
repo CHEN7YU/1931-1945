@@ -23,6 +23,7 @@ import { selectBattlefieldCraters, addBattlefieldCraters } from './battlefield-c
 import { addStaticWrecks, agedSceneryTexture } from './war-damage.js';
 import { NANJING_EMPLACEMENTS, emplacementObstacles } from './emplacements.js';
 import { NANJING_FERRY_ROUTE, restoreFerryPassenger, updateFerryVisibility } from './nanjing-ferry.js';
+import { createSihangFlag } from './sihang-flag.js';
 import { createNanjingDockDetails, createNanjingFerryFactory, createShoreReeds, NANJING_FERRY_FLOOR, updateNanjingFerryRower } from './nanjing-river-details.js';
 import { obstacleLookup } from './spatial.js';
 import { planeModel } from './world.js';
@@ -67,12 +68,13 @@ const riverShoreDistance = (x, z) => {
 
 export function makeNanjingBattlefield(scene, surface) {
   setMapBounds(NANJING_MAP_BOUNDS);
-  const solids = [], obstacles = [], smoke = [], flags = [], ferries = [], civilians = [], civilianQueue = [];
+  const solids = [], obstacles = [], smoke = [], ferries = [], civilians = [], civilianQueue = [];
   const flankWalkSupports = [];
   const residentialBuildings = [];
   const openingHouseCovers = new Map();
   const northernBackdrop = [];
   const residentialMeshes = [];
+  const residentialWindows = [];
   let groundNavigation = null;
   let casemateObstaclesAt = null;
   let templeLandmark = null;
@@ -130,6 +132,8 @@ export function makeNanjingBattlefield(scene, surface) {
   const detailedSandbagGeometry = sandbagGeometry();
   const collisionSandbagGeometry = new THREE.SphereGeometry(1, 10, 6);
   const dark = new THREE.MeshStandardMaterial({ color: 0x242a28, roughness: .92 });
+  const windowGlass = new THREE.MeshStandardMaterial({ color: 0x9fb6b7, roughness: .18,
+    metalness: .12, transparent: true, opacity: .3, side: THREE.DoubleSide });
   const sceneArt = { wallPieces: 0, doorLeaves: 0, sandbagMaterial: 'burlap',
     grimeDecals: 0, detailedCargo: 0, detailedSandbags: 0, shopAwnings: 0,
     shopNotices: 0, contactPatches: 0, shopSamples: [],
@@ -763,6 +767,29 @@ export function makeNanjingBattlefield(scene, surface) {
   }
 
   const gateways = STONE_WALLS.map(z => makeGate(z, z === NANJING_GATE_Z));
+  const mainGate = gateways.find(gate => gate.main);
+  const gateFlags = [-1, 1].map(side => {
+    const flag = createSihangFlag(timber, { poleHeight: 10 });
+    flag.group.name = `nanjing-gate-roc-flag-${side < 0 ? 'west' : 'east'}`;
+    flag.group.position.set(side * 5, mainGate.height, mainGate.z + mainGate.depth / 2 - 1.2);
+    scene.add(flag.group);
+    return flag;
+  });
+  const westGateFlags = [-1, 1].map(side => {
+    const flag = createSihangFlag(timber, { poleHeight: 10 });
+    flag.group.name = `nanjing-west-gate-roc-flag-${side < 0 ? 'south' : 'north'}`;
+    flag.group.position.set(-72, WALL_WALK.height, NANJING_WEST_GATE_Z + side * 5);
+    scene.add(flag.group);
+    return flag;
+  });
+  const animatedGateFlags = [...gateFlags, ...westGateFlags];
+  let gateFlagTime;
+  function updateFlag(time) {
+    if (time === gateFlagTime) return;
+    for (const [index, flag] of animatedGateFlags.entries()) flag.update(time + index * .55);
+    gateFlagTime = time;
+  }
+  updateFlag(0);
   const damagedWallBrick = brick.clone();
   damagedWallBrick.onBeforeCompile = brick.onBeforeCompile;
   damagedWallBrick.customProgramCacheKey = brick.customProgramCacheKey;
@@ -1380,7 +1407,24 @@ export function makeNanjingBattlefield(scene, surface) {
     const damaged = !temple && z < 10 && (index % 3 !== 0 || z >= -26 && index % 4 === 0);
     const facade = index % 3 === 0 ? brick : plaster;
     const doorWidth = 1.3, doorHeight = 2.2, thickness = .24;
-    const wall = (px, py, pz, width, height, depth) => {
+    const frontZ = z - d / 2;
+    const windows = [];
+    for (let floor = 0; floor < floors; floor++)
+      for (const side of [-1, 1]) for (const face of [-1, 1]) {
+        if (damaged && side > 0 && (face < 0 || floor > 0)) continue;
+        const px = side * w * .3, pz = face * (d / 2 - thickness / 2);
+        const cosine = [1, 0, -1, 0][facing], sine = [0, 1, 0, -1][facing];
+        const worldX = x + px * cosine + pz * sine, worldZ = z - px * sine + pz * cosine;
+        const y = 1.65 + floor * 2.7;
+        const halfX = .55 * Math.abs(cosine) + thickness / 2 * Math.abs(sine);
+        const halfZ = .55 * Math.abs(sine) + thickness / 2 * Math.abs(cosine);
+        if (obstacles.slice(0, firstObstacle).some(obstacle =>
+          worldX + halfX > obstacle.minX && worldX - halfX < obstacle.maxX &&
+          worldZ + halfZ > obstacle.minZ && worldZ - halfZ < obstacle.maxZ &&
+          y + .56 > (obstacle.minY ?? 0) && y - .56 < obstacle.height)) continue;
+        windows.push({ x: x + px, y, face, floor, side });
+      }
+    const wallPiece = (px, py, pz, width, height, depth) => {
       const mesh = addBox(px, py, pz, width, height, depth, facade, true);
       mesh.userData.nanjingFeature = 'residential-house';
       mesh.userData.floors = floors;
@@ -1393,7 +1437,27 @@ export function makeNanjingBattlefield(scene, surface) {
       }
       return mesh;
     };
-    const frontZ = z - d / 2;
+    const wall = (px, py, pz, width, height, depth) => {
+      let pieces = [{ left: px - width / 2, right: px + width / 2,
+        bottom: py - height / 2, top: py + height / 2 }];
+      if (depth === thickness) for (const opening of windows.filter(window =>
+        window.face < 0 ? pz === frontZ : pz === z + d / 2 - thickness / 2)) {
+        const left = opening.x - .45, right = opening.x + .45;
+        const bottom = opening.y - .5, top = opening.y + .5;
+        pieces = pieces.flatMap(piece => {
+          const l = Math.max(left, piece.left), r = Math.min(right, piece.right);
+          const b = Math.max(bottom, piece.bottom), t = Math.min(top, piece.top);
+          if (l >= r || b >= t) return [piece];
+          return [
+            { ...piece, right: l }, { ...piece, left: r },
+            { left: l, right: r, bottom: piece.bottom, top: b },
+            { left: l, right: r, bottom: t, top: piece.top },
+          ].filter(part => part.right - part.left > .001 && part.top - part.bottom > .001);
+        });
+      }
+      for (const piece of pieces) wallPiece((piece.left + piece.right) / 2,
+        (piece.bottom + piece.top) / 2, pz, piece.right - piece.left, piece.top - piece.bottom, depth);
+    };
     for (const side of [-1, 1]) {
       const wallHeight = damaged && side > 0 ? 1.05 : h;
       wall(x + side * (w / 2 - thickness / 2), wallHeight / 2, z, thickness, wallHeight, d);
@@ -1447,21 +1511,30 @@ export function makeNanjingBattlefield(scene, surface) {
     }
     addBox(x, doorHeight + .08, frontZ - .08, doorWidth + .24, .16, .16, timber);
     addBox(x, .07, z - d / 2 - .24, 1.4, .14, .4, stone);
-    for (let floor = 0; floor < floors; floor++) {
-      for (const side of [-1, 1]) for (const face of [-1, 1]) {
-        if (damaged && side > 0 && (face < 0 || floor > 0)) continue;
-        const window = addBox(x + side * w * .3, 1.65 + floor * 2.7,
-          z + face * (d / 2 + .06), .9, 1, .1, dark);
-        window.userData.nanjingFeature = 'residential-window';
+    for (const opening of windows) {
+        const { floor, side, face } = opening;
+        const position = new THREE.Vector3(opening.x, opening.y, z + face * (d / 2 - thickness / 2));
+        const glazed = Math.sin(index * 12.9898 + floor * 78.233 + side * 37.719 + face * 19.31) > 0;
+        const pane = glazed ? addBox(position.x, position.y, position.z, .9, 1, .025, windowGlass) : null;
+        if (pane) {
+          pane.castShadow = false;
+          pane.userData.nanjingFeature = 'residential-window-glass';
+          pane.userData.breakableWindow = true;
+          pane.userData.windowFace = face;
+          residentialWindows.push(pane);
+        }
+        opening.position = position;
+        opening.pane = pane;
         for (const edge of [-1, 1]) {
-          addBox(window.position.x + edge * .49, window.position.y, window.position.z,
+          addBox(position.x + edge * .49, position.y, position.z,
             .08, 1.12, .14, timber);
         }
-        addBox(window.position.x, window.position.y, window.position.z + face * .06, .055, 1, .08, timber);
-        addBox(window.position.x, window.position.y + .54, window.position.z, 1.06, .08, .14, timber);
+        addBox(position.x, position.y, position.z + face * .06, .055, 1, .08, timber);
+        addBox(position.x, position.y + .54, position.z, 1.06, .08, .14, timber);
         addBox(x + side * w * .3, 1.13 + floor * 2.7,
           z + face * (d / 2 + .1), 1.05, .1, .2, stone);
-      }
+    }
+    for (let floor = 0; floor < floors; floor++) {
       if (floor > 0) addBox(roofX, floor * 2.7, z, intactWidth + .08, .12, d + .08, stone);
     }
     residentialBuildings.push({ id: `nanjing-home-${index}`, x, z, width: w, depth: d,
@@ -1547,9 +1620,10 @@ export function makeNanjingBattlefield(scene, surface) {
       }
     }
     const home = residentialBuildings.at(-1), passage = town.passages.at(-1);
+    home.windows = windows;
     if (riversideLots.has(lot)) home.riverside = true;
     if (z === 75 && !damaged && facing === 0)
-      openingHouseCovers.set(home.id, obstacles.slice(firstObstacle, firstObstacle + 7));
+      openingHouseCovers.set(home.id, obstacles.slice(firstObstacle).filter(obstacle => obstacle.minY >= 0));
     home.width = footprintWidth; home.depth = footprintDepth;
     home.facing = facing;
     if (facing) {
@@ -1561,6 +1635,10 @@ export function makeNanjingBattlefield(scene, surface) {
         const point = transform(mesh.position.x, mesh.position.z);
         mesh.position.set(point.x, mesh.position.y, point.z);
         mesh.quaternion.premultiply(rotation);
+      }
+      for (const opening of windows) {
+        const point = transform(opening.position.x, opening.position.z);
+        opening.position.set(point.x, opening.position.y, point.z);
       }
       for (const obstacle of obstacles.slice(firstObstacle)) {
         const a = transform(obstacle.minX, obstacle.minZ), b = transform(obstacle.maxX, obstacle.maxZ);
@@ -1961,15 +2039,6 @@ export function makeNanjingBattlefield(scene, surface) {
   }
 
   for (const point of NANJING_OBJECTIVES.filter(objective => objective.capturePoint)) {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(.04, .04, 6, 8), timber);
-    pole.position.set(point.x, 3, point.z);
-    scene.add(pole);
-    const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1), new THREE.MeshStandardMaterial({
-      color: 0xa19469, side: THREE.DoubleSide, roughness: 1,
-    }));
-    flag.position.set(point.x + .9, 5.3, point.z);
-    scene.add(flag);
-    flags.push(flag);
     const marker = new THREE.Mesh(new THREE.RingGeometry(point.radius - .18, point.radius, 64),
       new THREE.MeshBasicMaterial({ color: 0xe7bd65, transparent: true, opacity: .85,
         side: THREE.DoubleSide, depthWrite: false }));
@@ -2643,12 +2712,59 @@ export function makeNanjingBattlefield(scene, surface) {
     !mesh.isInstancedMesh && !mesh.isSkinnedMesh && !Array.isArray(mesh.material) && !mesh.material.transparent)];
   const staticRendering = batchStaticScene(scene, [...new Set([...residentialMeshes, ...masonryMeshes])]);
   staticRendering.masonrySources = masonryMeshes.length;
+  const glassGroups = new Map(), glassRecords = new WeakMap();
+  scene.updateMatrixWorld(true);
+  for (const pane of residentialWindows) {
+    const key = `${pane.userData.residentialId}:${pane.userData.windowFace}`;
+    if (!glassGroups.has(key)) glassGroups.set(key, []);
+    glassGroups.get(key).push(pane);
+  }
+  for (const panes of glassGroups.values()) {
+    const mesh = new THREE.InstancedMesh(panes[0].geometry, windowGlass, panes.length);
+    mesh.receiveShadow = true;
+    mesh.userData.nanjingFeature = 'residential-glass-batch';
+    const batch = { mesh, panes: [...panes] };
+    panes.forEach((pane, index) => {
+      const matrix = pane.matrixWorld.clone();
+      glassRecords.set(pane, { batch, index, matrix });
+      mesh.setMatrixAt(index, matrix);
+      pane.removeFromParent();
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    scene.add(mesh);
+  }
+  staticRendering.residentialGlass = { sources: residentialWindows.length, batches: glassGroups.size };
+  function setWindowVisible(pane, visible) {
+    const record = glassRecords.get(pane);
+    if (!record || pane.visible === visible) return false;
+    const { batch } = record;
+    if (visible) {
+      record.index = batch.panes.length;
+      batch.panes.push(pane);
+      batch.mesh.setMatrixAt(record.index, record.matrix);
+    } else {
+      const last = batch.panes.pop();
+      if (last !== pane) {
+        batch.panes[record.index] = last;
+        const lastRecord = glassRecords.get(last);
+        lastRecord.index = record.index;
+        batch.mesh.setMatrixAt(record.index, lastRecord.matrix);
+      }
+      record.index = -1;
+    }
+    batch.mesh.count = batch.panes.length;
+    batch.mesh.instanceMatrix.needsUpdate = true;
+    pane.visible = visible;
+    pane.raycast = visible ? THREE.Mesh.prototype.raycast : () => {};
+    return true;
+  }
   const beforeStreetBatches = new Set(scene.children);
   staticRendering.streetLife = batchStaticScene(scene, streetMeshes);
   for (const mesh of scene.children) if (!beforeStreetBatches.has(mesh)) mesh.userData.streetLifeBatch = true;
   sceneArt.staticRendering = staticRendering;
   return {
-    solids, obstacles, smoke, flags, boxGeometry, groundSurface, groundHeight, walkHeight,
+    solids, obstacles, smoke, flags: [], boxGeometry, groundSurface, groundHeight, walkHeight, updateFlag,
     moveInfantry: moveNanjingInfantry, elevatedPath, staticRendering,
     casemateContains: inNanjingCasemate,
     casemateNearby: nearNanjingCasemate,
@@ -2670,6 +2786,10 @@ export function makeNanjingBattlefield(scene, surface) {
     armorObstacles: obstacles,
     town, outskirts: { buildings: [], hills: [] }, visibility: {}, doorSystem, sceneArt,
     buildingFire, staticDamage: { craters: shellCraters, ruinedShops: [], wrecks },
+    breakWindow(object) {
+      if (!object?.userData.breakableWindow) return false;
+      return setWindowVisible(object, false);
+    },
     ferries, ferryRowers, civilianVisuals: [...civilians, ...ferryRowers], civilians, civilianQueue, civilianFlight,
     civilianNavigate, civilianNavigationObstacles, openingCivilianSources, aircraft, objectives: NANJING_OBJECTIVES, impactHeight,
     isDeepWater: (x, z) => x < NANJING_RIVER_SHORE_X && x > NANJING_RIVER_SHORE_X - NANJING_FERRY_ROUTE.riverWidth &&
@@ -2678,7 +2798,8 @@ export function makeNanjingBattlefield(scene, surface) {
       Math.abs(z - 52) < 13 && x > NANJING_RIVER_SHORE_X && x < 105,
     landmarks: {
       temple: templeLandmark,
-      gatehouse: { style: 'arched-stone-gate', gates: gateways, barbicans: NANJING_COURTYARDS.length,
+      gatehouse: { style: 'arched-stone-gate', gates: gateways, flags: gateFlags.map(flag => flag.group),
+        barbicans: NANJING_COURTYARDS.length,
         centerZ: (NANJING_GATE_NORTH_EDGE + NANJING_GATE_SOUTH_EDGE) / 2,
         footprint: { width: GATE_WIDTH, length: GATE_LENGTH, height: NANJING_GATE_HEIGHT },
         sourceDimensionsMeters: { width: 118.5, length: 128, rampartHeight: 20.45, gatehouseHeight: 21.45 },
@@ -2704,6 +2825,8 @@ export function makeNanjingBattlefield(scene, surface) {
       cityStreets: cityLayout.streets,
       cityFixtures: cityLayout.streetFixtures,
       residentialBuildings,
+      residentialWindows,
+      westGateFlags: westGateFlags.map(flag => flag.group),
       northernBackdrop,
       southBackdrop,
       primaryAssaultRoute: 'yuhua-road-bridge-through-jubaomen',
@@ -2716,6 +2839,8 @@ export function makeNanjingBattlefield(scene, surface) {
       casemate,
     },
     resetCampaign() {
+      updateFlag(0);
+      for (const pane of residentialWindows) setWindowVisible(pane, true);
       civilianQueue.length = 0;
       resetCivilianFlight(civilianFlight);
       for (const civilian of civilians) {

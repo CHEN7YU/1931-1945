@@ -1,10 +1,8 @@
 import * as THREE from 'three';
 
-export function createSihangFlag(material) {
-  const group = new THREE.Group();
-  group.name = 'sihang-roof-roc-flag';
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(.055, .065, 7, 8), material);
-  pole.position.y = 3.5; group.add(pole);
+let flagTexture;
+
+function createFlagTexture() {
   const width = 384, height = 256, pixels = new Uint8Array(width * height * 4);
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     // DataTexture's first row is the bottom of the cloth.
@@ -26,14 +24,22 @@ export function createSihangFlag(material) {
   const texture = new THREE.DataTexture(pixels, width, height);
   texture.colorSpace = THREE.SRGBColorSpace; texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearFilter; texture.needsUpdate = true;
+  return texture;
+}
+
+export function createSihangFlag(material, { poleHeight = 7 } = {}) {
+  const group = new THREE.Group();
+  group.name = 'sihang-roof-roc-flag';
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(.055, .065, poleHeight, 8), material);
+  pole.position.y = poleHeight / 2; group.add(pole);
   const clothMaterial = new THREE.MeshStandardMaterial({
-    map: texture, side: THREE.DoubleSide, roughness: .95, metalness: 0,
+    map: flagTexture ??= createFlagTexture(), side: THREE.DoubleSide, roughness: .95, metalness: 0,
   });
   const geometry = new THREE.PlaneGeometry(3, 2, 24, 16);
   geometry.translate(1.5, 0, 0);
   const rest = Float32Array.from(geometry.attributes.position.array);
   const cloth = new THREE.Mesh(geometry, clothMaterial);
-  cloth.name = 'sihang-roc-cloth'; cloth.position.y = 5.85;
+  cloth.name = 'sihang-roc-cloth'; cloth.position.y = poleHeight - 1.15;
   cloth.userData.flag = { nation: 'ROC', aspect: 1.5, rays: 12, pinnedHoist: true };
   // Fixed conservative bounds cover every fold; flag is deliberately absent from solids.
   geometry.boundingBox = new THREE.Box3(new THREE.Vector3(0, -1.25, -.75), new THREE.Vector3(3, 1.25, .75));

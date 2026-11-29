@@ -199,11 +199,41 @@ test('water and explicit non-ground impacts never leave ground scorch marks', ()
   const normal = { x: 0, y: 1, z: 0 };
   for (const style of ['tank-shell', 'explosive-pack', 'mortar', 'grenade-discharger', 'grenade']) {
     effects.explosion(new THREE.Vector3(1, .1, -20), 0, 8, style, { kind: 'soil', normal });
-    effects.explosion(new THREE.Vector3(0, .1, -20), 0, 8, style, { kind: 'stone', normal });
+    effects.explosion(new THREE.Vector3(0, .1, -20), 0, 8, style,
+      { kind: 'stone', normal: { x: 1, y: 0, z: 0 } });
+    effects.explosion(new THREE.Vector3(0, 4, -20), 0, 8, style, { kind: 'stone', normal });
     effects.explosion(new THREE.Vector3(0, 4, -20), 0, 8, style);
   }
   effects.render(0);
   assert.equal(effects.snapshot.bombAftermath.marks, 0);
+});
+
+test('paved ground impacts retain bounded smoke without treating walls as ground', () => {
+  const { effects } = fixture();
+  for (const style of ['tank-shell', 'explosive-pack', 'mortar', 'grenade-discharger']) {
+    effects.clear();
+    effects.explosion(new THREE.Vector3(0, .1, -20), 0, 8, style,
+      { kind: 'stone', normal: { x: 0, y: 1, z: 0 } });
+    effects.render(3);
+    assert.equal(effects.snapshot.bombAftermath.marks, 1, style);
+    assert.ok(effects.snapshot.bombAftermath.visiblePuffs > 0, style);
+    effects.render(17);
+    assert.equal(effects.snapshot.bombAftermath.visiblePuffs, 0, style);
+  }
+});
+
+test('reused aftermath slots retain dark aircraft smoke after a dusty artillery impact', () => {
+  const { effects, scene } = fixture();
+  const point = new THREE.Vector3(0, .1, -20);
+  effects.explosion(point, 0, 8, 'tank-shell');
+  effects.render(3);
+  const dust = scene.children.find(object => object.isSprite && object.visible && object.material.color.getHex() === 0x9a8d7b);
+  assert.ok(dust);
+  effects.clear();
+  effects.explosion(point, 4, 17, 'aircraft-bomb');
+  effects.render(7);
+  assert.equal(dust.material.color.getHex(), 0x383531);
+  assert.ok(dust.visible);
 });
 
 test('a grenade retains a readable flash, dust and shock front even with low-quality hit debris disabled', () => {

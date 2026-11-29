@@ -16,6 +16,17 @@ const streetFixtures = Object.freeze([
   Object.freeze({ id: 'streetlamp-east', kind: 'streetlamp', x: 16, z: 20 }),
 ]);
 
+export function utilityWireSpans(fixtures) {
+  const spans = [];
+  for (const side of [-1, 1]) {
+    const poles = fixtures.filter(fixture => fixture.kind === 'utility' &&
+      Number.isFinite(fixture.x) && Number.isFinite(fixture.z) &&
+      Math.sign(fixture.x) === side).sort((a, b) => a.z - b.z);
+    for (let index = 1; index < poles.length; index++) spans.push([poles[index - 1], poles[index]]);
+  }
+  return spans;
+}
+
 export function makeTownLayout({ storeys: storeyOverrides = TOWN_STOREYS, rows = STREET_BLOCK.rows, laneCenter = null } = {}) {
   const buildings = [], pieces = [], covers = [], passages = [];
   const add = (id, x, y, z, w, h, d, material, extra = {}) => {

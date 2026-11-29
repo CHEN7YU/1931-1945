@@ -1,12 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeTownLayout, STREET_BLOCK } from '../src/town-layout.js';
+import { makeTownLayout, STREET_BLOCK, utilityWireSpans } from '../src/town-layout.js';
 import { circleBlocked, segmentClear, createNavigator, moveGround } from '../src/core.js';
 import { makeBaseSpawns, spawnBlockReason } from '../src/spawns.js';
 import { makeDoors, doorCollider } from '../src/doors.js';
 
 const layout = makeTownLayout();
 const navigator = createNavigator(layout.obstacles);
+test('overhead wires require two actual utility poles on the same side', () => {
+  const poles = layout.streetFixtures.filter(fixture => fixture.kind === 'utility');
+  assert.equal(utilityWireSpans(poles).length, 2);
+  assert.equal(utilityWireSpans([poles[0]]).length, 0);
+  assert.equal(utilityWireSpans([poles[0], poles[2]]).length, 0);
+  assert.equal(utilityWireSpans([poles[0], { kind: 'streetlamp', x: -18, z: 0 }]).length, 0);
+});
 test('the town has twenty-five enterable buildings and preserves main street clearance', () => {
   assert.deepEqual(makeTownLayout(), layout);
   assert.equal(layout.buildings.length, 25);

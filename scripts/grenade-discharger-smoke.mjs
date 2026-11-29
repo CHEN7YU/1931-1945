@@ -19,7 +19,15 @@ try {
       localStorage.setItem(key, JSON.stringify({ version: 1, settings })), { key: PREFERENCES_KEY, settings });
     await page.route('**/src/main.js*', async route => {
       const response = await route.fetch();
-      await route.fulfill({ response, body: await response.text() + `
+      let source = await response.text();
+      const start = '  source.start(t);';
+      if (!source.includes(start)) throw new Error('Cannot observe the discharger audio source');
+      source = source.replace(start, `${start}
+        if (kind === 'discharger') (window.__dischargerAudioCalls ??= []).push({
+          time, contextState: audioContext.state, positioned: Boolean(pan),
+          distinctFromMortar: Boolean(mortarLaunch) && source.buffer !== mortarLaunch,
+        });`);
+      await route.fulfill({ response, body: source + `
 import {isNativeOfficer as __supportOfficer} from '/src/officer-appearance.js';
 const __supportOriginalBegin=beginMatch;
 beginMatch=function(...args){
@@ -65,7 +73,6 @@ window.__supportOfficerScreenshot=team=>{
     const url = new URL(process.env.GAME_URL ?? 'http://127.0.0.1:5183/');
     url.searchParams.set('campaign', campaign);
     await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 180000 });
-    if (await page.locator('#confirm-campaign').isVisible()) await page.locator('#confirm-campaign').click();
     try {
       await deployFromMenu(page);
     } catch (error) {
@@ -88,6 +95,12 @@ window.__supportOfficerScreenshot=team=>{
       null, { timeout: 120000 });
     const flight = await page.evaluate(() => window.__battle.japaneseSupport);
     assert.ok(flight.activeShells.every(shell => shell.source.weaponClass === 'grenade-discharger'));
+    await page.waitForFunction(() => window.__dischargerAudioCalls?.length > 0,
+      null, { timeout: 30000 });
+    const audio = await page.evaluate(() => window.__dischargerAudioCalls);
+    assert.ok(audio.every(call => call.contextState === 'running'));
+    assert.ok(audio.every(call => call.positioned && call.distinctFromMortar),
+      'natural discharger launches must use positional audio distinct from the friendly mortar recording');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => window.__battle.state === 'pause');
     const paused = await page.evaluate(() => ({ time: window.__battle.time,
@@ -125,7 +138,7 @@ window.__supportOfficerScreenshot=team=>{
       await page.screenshot({ path: join(directory, `${campaign}-${team}-officer.png`) });
     }
     assert.deepEqual(errors, []);
-    const result = { campaign, initial, setup, flight, paused, impact, screenshotActor: view, captureOfficers, officers, errors,
+    const result = { campaign, initial, setup, flight, audio, paused, impact, screenshotActor: view, captureOfficers, officers, errors,
       limitation: 'Natural AI fire; camera only moved after the real flight and collision/impact checks.' };
     await writeFile(join(directory, `${campaign}-support.json`), JSON.stringify(result, null, 2));
     console.log(JSON.stringify({ campaign, passed: true, squads: initial.squads.length,

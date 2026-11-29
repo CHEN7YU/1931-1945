@@ -1,9 +1,9 @@
 export const CIVILIAN_PANIC_RADIUS = 26;
 export const CIVILIAN_PANIC_MEMORY = 1.5;
 export const CIVILIAN_ESCAPE_SPEED = Object.freeze({
-  adult: Object.freeze({ urgent: 2.7, panicked: 4 }),
-  child: Object.freeze({ urgent: 2.35, panicked: 3.4 }),
-  elderly: Object.freeze({ urgent: 2.1, panicked: 2.9 }),
+  adult: Object.freeze({ urgent: 2.5, panicked: 3.5 }),
+  child: Object.freeze({ urgent: 2.15, panicked: 3 }),
+  elderly: Object.freeze({ urgent: 1.95, panicked: 2.55 }),
 });
 
 export function civilianEscapeSpeed(ageGroup, panicked) {

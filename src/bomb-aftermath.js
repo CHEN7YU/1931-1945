@@ -43,6 +43,8 @@ export function createBombAftermath(scene, view, groundHeight, smokeTexture) {
       slot.angle = ++serial * 2.399963;
       slot.born = time;
       slot.radius = SIZES[style];
+      const dust = ['tank-shell', 'mortar', 'grenade-discharger', 'explosive-pack'].includes(style);
+      for (const puff of slot.puffs) puff.material.color.setHex(dust ? 0x9a8d7b : 0x383531);
       const { mark, grid } = slot, positions = mark.geometry.attributes.position;
       const cos = Math.cos(slot.angle), sin = Math.sin(slot.angle);
       const height = groundHeight(point.x, point.z);

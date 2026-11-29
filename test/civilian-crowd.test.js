@@ -82,13 +82,22 @@ test('opening refugees choose the nearest safe concealed source to their origina
   assert.equal(fallback.position.z, 76, 'a visible nearby source cannot override a hidden fallback');
 });
 
-test('opening cover must hide the entire body behind one solid, not only its center', () => {
+test('opening cover must hide all body bounds, not only its center', () => {
   const roof = { minX: -3, maxX: 3, minY: 2.5, height: 2.7, minZ: -3, maxZ: 3 };
   const source = { x: 0, z: 0, cover: [roof] };
   assert.equal(openingSourceHiddenByCover(source, { x: 0, y: 12, z: 0 }, () => 0), true);
   assert.equal(openingSourceHiddenByCover(source, { x: 100, y: 12, z: 0 }, () => 0), false);
   assert.equal(openingSourceHiddenByCover(source, { x: 0, y: 1, z: 0 }, () => 0), false);
   assert.equal(openingSourceHiddenByCover({ x: 0, z: 0 }, { x: 0, y: 12, z: 0 }, () => 0), false);
+});
+
+test('a perforated house may hide body bounds behind different surviving wall pieces', () => {
+  const left = { minX: -3, maxX: .05, minY: 2.5, height: 2.7, minZ: -3, maxZ: 3 };
+  const right = { ...left, minX: -.05, maxX: 3 };
+  const source = { x: 0, z: 0, cover: [left, right] }, eye = { x: 0, y: 12, z: 0 };
+  assert.equal(openingSourceHiddenByCover(source, eye, () => 0), true);
+  assert.equal(openingSourceHiddenByCover({ ...source, cover: [left] }, eye, () => 0), false);
+  assert.equal(openingSourceHiddenByCover({ ...source, cover: [right] }, eye, () => 0), false);
 });
 
 test('opening refugees wait for an occupied house to clear rather than filling its doorway', () => {

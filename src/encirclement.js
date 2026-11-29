@@ -3,11 +3,15 @@ import { makeObjectives } from './core.js';
 import { makeBaseSpawns } from './spawns.js';
 import { PREVIEW_BASES, PREVIEW_OBJECTIVES } from './town-preview-layout.js';
 import { japaneseArmorSpawns } from './chi-ha.js';
+import { BATTLE_AREA } from './battle-boundary.js';
 
 export const ENCIRCLEMENT_RULES = Object.freeze({ initialFriendly: 6, enemySquads: 8, maxFriendly: 10, reinforcements: 2,
   reinforcementTimes: Object.freeze([45, 90]), normalEnemyDelay: BATTLE_RULES.respawnSeconds,
   cutEnemyDelay: 35, supplyObjective: 'A', supplyGuardSquads: 2, defeatGraceSeconds: 90 });
-export const EAST_BREAKOUT = Object.freeze({ x: 56, z: 3, halfWidth: 3.2, exitX: 62,
+export const EAST_BREAKOUT = Object.freeze({ x: 56, z: 3, halfWidth: 3.2,
+  exitX: BATTLE_AREA.maxX + 3.1, destinationX: BATTLE_AREA.maxX + 4.8,
+  armorExitX: 405, armorDestinationX: 410,
+  armorBounds: Object.freeze({ minX: 90, maxX: 420, minZ: -35, maxZ: 35 }),
   friendlySpawn: Object.freeze({ x: PREVIEW_OBJECTIVES.find(point => point.id === 'C').x,
     z: PREVIEW_OBJECTIVES.find(point => point.id === 'C').z + 29 }),
   regroupSeconds: 20, announcementInterval: 25, announcements: 3 });

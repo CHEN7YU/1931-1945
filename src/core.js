@@ -88,15 +88,15 @@ export function setCollisionDiagnostics(diagnostics) {
   collisionDiagnostics = diagnostics;
 }
 
-export function circleBlocked(x, z, radius, obstacles, feetY = 0, bodyHeight = 1.75) {
+export function circleBlocked(x, z, radius, obstacles, feetY = 0, bodyHeight = 1.75, bounds = mapBounds) {
   const probe = collisionDiagnostics?.current;
   if (probe) {
     probe.circleCalls++; probe.candidates += obstacles.length;
     const count = obstacles.length;
     probe.candidateHistogram[count === 0 ? 0 : count <= 8 ? 1 : count <= 32 ? 2 : count <= 128 ? 3 : count <= 512 ? 4 : 5]++;
   }
-  if (x < mapBounds.minX + radius || x > mapBounds.maxX - radius ||
-    z < mapBounds.minZ + radius || z > mapBounds.maxZ - radius) {
+  if (x < bounds.minX + radius || x > bounds.maxX - radius ||
+    z < bounds.minZ + radius || z > bounds.maxZ - radius) {
     if (probe) { probe.boundaryHits++; probe.blocked++; }
     return true;
   }
@@ -141,37 +141,37 @@ export function circleBlocked(x, z, radius, obstacles, feetY = 0, bodyHeight = 1
   return false;
 }
 
-export function moveGround(position, dx, dz, radius, obstacles) {
+export function moveGround(position, dx, dz, radius, obstacles, bounds = mapBounds) {
   const distance = Math.hypot(dx, dz);
   const steps = Math.max(1, Math.ceil(distance / Math.max(radius * .7, .2)));
   for (let i = 0; i < steps; i++) {
-    if (!circleBlocked(position.x + dx / steps, position.z, radius, obstacles)) position.x += dx / steps;
-    if (!circleBlocked(position.x, position.z + dz / steps, radius, obstacles)) position.z += dz / steps;
+    if (!circleBlocked(position.x + dx / steps, position.z, radius, obstacles, 0, 1.75, bounds)) position.x += dx / steps;
+    if (!circleBlocked(position.x, position.z + dz / steps, radius, obstacles, 0, 1.75, bounds)) position.z += dz / steps;
   }
   return position;
 }
 
-export function segmentClear(start, end, radius, obstacles, candidatesAt = null, feetY = 0, bodyHeight = 1.75) {
+export function segmentClear(start, end, radius, obstacles, candidatesAt = null, feetY = 0, bodyHeight = 1.75, bounds = mapBounds) {
   const distance = Math.hypot(end.x - start.x, end.z - start.z);
   const steps = Math.max(1, Math.ceil(distance / .2));
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const x = start.x + (end.x - start.x) * t, z = start.z + (end.z - start.z) * t;
-    if (circleBlocked(x, z, radius, candidatesAt ? candidatesAt(x, z) : obstacles, feetY, bodyHeight)) return false;
+    if (circleBlocked(x, z, radius, candidatesAt ? candidatesAt(x, z) : obstacles, feetY, bodyHeight, bounds)) return false;
   }
   return true;
 }
 
-export function createNavigator(obstacles, step = .75, radius = .46) {
+export function createNavigator(obstacles, step = .75, radius = .46, bounds = mapBounds) {
   if (!(step > 0) || !(radius > 0)) throw new RangeError('Navigation resolution and clearance must be positive');
-  const minCellX = Math.ceil((mapBounds.minX + 1) / step), maxCellX = Math.floor((mapBounds.maxX - 1) / step);
-  const minCellZ = Math.ceil((mapBounds.minZ + 1) / step), maxCellZ = Math.floor((mapBounds.maxZ - 1) / step);
+  const minCellX = Math.ceil((bounds.minX + 1) / step), maxCellX = Math.floor((bounds.maxX - 1) / step);
+  const minCellZ = Math.ceil((bounds.minZ + 1) / step), maxCellZ = Math.floor((bounds.maxZ - 1) / step);
   const width = maxCellX - minCellX + 1, depth = maxCellZ - minCellZ + 1;
   const count = width * depth;
   const blocked = new Uint8Array(count);
   const links = new Uint8Array(count);
   const lookup = obstacleLookup(obstacles, Math.max(radius, .6));
-  const blockedAt = (x, z, clearance = radius) => circleBlocked(x, z, clearance, lookup.at(x, z));
+  const blockedAt = (x, z, clearance = radius) => circleBlocked(x, z, clearance, lookup.at(x, z), 0, 1.75, bounds);
   const clear = (start, end, clearance = radius) => {
     const distance = Math.hypot(end.x - start.x, end.z - start.z);
     const steps = Math.max(1, Math.ceil(distance / .2));

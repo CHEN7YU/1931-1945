@@ -65,7 +65,7 @@ import { SpatialGrid, obstacleLookup } from './spatial.js';
 import { createSolidIndex } from './solid-index.js';
 import { createSoldierRenderer } from './soldier-renderer.js';
 import { createSoldierHitSystem } from './soldier-hit-zones.js';
-import { loadRifleAudio } from './rifle-audio.js';
+import { loadRifleAudio, rifleMix } from './rifle-audio.js';
 import { loadFootstepAudio } from './footstep-audio.js';
 import { loadRifleMechanicalAudio } from './rifle-mechanical-audio.js';
 import { loadBattleVoices, createObjectiveVoiceTracker } from './battle-voices.js';
@@ -95,7 +95,7 @@ import { createControlEvents } from './control-events.js';
 import { createProjectile, advanceProjectile, PROJECTILE_LIMIT } from './projectiles.js';
 import { advanceOwnedWeapons, syncControlledRifleTiming } from './weapon-simulation.js';
 import { AI_RIFLE, createAIRifleControl, resetAIRifleAim, attemptAIRifleShot, automaticFireMovement } from './ai-rifle.js';
-import { BAYONET, CIVILIAN_BAYONET_SPRINT_SPEED, createBayonetState, cancelBayonet, bayonetDistance, advanceBayonet, bayonetPoseReady, hasBayonet } from './bayonet.js';
+import { BAYONET, CIVILIAN_BAYONET_SPRINT_SPEED, CIVILIAN_BAYONET_JOG_SPEED, createBayonetState, cancelBayonet, bayonetDistance, advanceBayonet, bayonetPoseReady, hasBayonet } from './bayonet.js';
 import { bayonetObstructed } from './bayonet-clearance.js';
 import { dadaoCombatDistance, advanceAIDadao } from './ai-dadao.js';
 import { DADAO, createDadaoState, drawDadao, stowDadao, startDadaoSwing, advanceDadao, dadaoPhase, selectDadaoTarget } from './dadao.js';
@@ -876,12 +876,15 @@ $('battle-ending-continue').addEventListener('click', () => battleEnding.finish(
 const navigate = createNavigator(world.doorSystem.navigationObstacles);
 if (nanjingCampaignMode) world.setGroundNavigation(navigate, movementObstacles);
 const armorNavigate = createTankNavigation(world.armorObstacles ?? world.obstacles);
+const breakoutArmorNavigate = encirclementMode
+  ? createTankNavigation(world.armorObstacles ?? world.obstacles, EAST_BREAKOUT.armorBounds) : null;
 const dockNavigationObstacles = nanjingCampaignMode ? [...world.doorSystem.navigationObstacles, NANJING_DOCK_BUFFER] : null;
 const dockNavigate = dockNavigationObstacles ? createNavigator(dockNavigationObstacles) : null;
 const dockArmorObstacles = nanjingCampaignMode ? [...(world.armorObstacles ?? world.obstacles), NANJING_DOCK_BUFFER] : null;
 const dockArmorNavigate = dockArmorObstacles ? createTankNavigation(dockArmorObstacles) : null;
 function refreshBattleNavigation(regions) {
   navigate.refreshMany(regions); armorNavigate.refreshMany(regions);
+  breakoutArmorNavigate?.refreshMany(regions);
   if (dockNavigate) {
     dockNavigationObstacles.splice(0, dockNavigationObstacles.length, ...world.doorSystem.navigationObstacles, NANJING_DOCK_BUFFER);
     dockArmorObstacles.splice(0, dockArmorObstacles.length, ...(world.armorObstacles ?? world.obstacles), NANJING_DOCK_BUFFER);
@@ -960,6 +963,7 @@ let current = 0;
 let unit = null;
 let weapon = null;
 let time = 0;
+let endedBattleSeconds = null;
 let remaining = sihangCampaignMode ? sihangCampaign.stageRemaining : nanjingCampaignMode ? nanjingCampaign.stageRemaining : MATCH_SECONDS;
 let kills = 0;
 let teamKills = 0;
@@ -1149,19 +1153,26 @@ function syncMechanicalAudio() {
   mechanicalAudio?.sync(owner, playing);
 }
 
-function sound(kind) {
+function sound(kind, position = null) {
   if (!audioContext || audioContext.state !== 'running') return;
+  const mix = position ? rifleMix(position, battleAudioListener()) : null;
+  if (mix && !mix.audible) return;
   const t = audioContext.currentTime;
   const source = audioContext.createBufferSource();
   source.buffer = noiseBuffer;
   const filter = audioContext.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.frequency.value = kind === 'blast' ? 220 : 1000;
+  filter.type = kind === 'discharger' ? 'bandpass' : 'lowpass';
+  filter.frequency.value = kind === 'blast' ? 220 : kind === 'discharger' ? 900 : 1000;
+  if (kind === 'discharger') filter.Q.value = .8;
   const gain = audioContext.createGain();
-  gain.gain.setValueAtTime(kind === 'blast' ? .22 : .09, t);
-  gain.gain.exponentialRampToValueAtTime(.001, t + (kind === 'blast' ? .65 : .13));
-  source.connect(filter).connect(gain).connect(audioMixer.output('weapons'));
-  audioMixer.track(source, [filter, gain], 'weapons');
+  gain.gain.setValueAtTime((kind === 'blast' ? .22 : kind === 'discharger' ? .12 : .09) * (mix?.gain ?? 1), t);
+  gain.gain.exponentialRampToValueAtTime(.001 * (mix?.gain ?? 1),
+    t + (kind === 'blast' ? .65 : kind === 'discharger' ? .18 : .13));
+  source.connect(filter).connect(gain);
+  const pan = mix ? audioContext.createStereoPanner() : null;
+  if (pan) { pan.pan.value = mix.pan; gain.connect(pan).connect(audioMixer.output('weapons')); }
+  else gain.connect(audioMixer.output('weapons'));
+  audioMixer.track(source, pan ? [filter, gain, pan] : [filter, gain], 'weapons');
   source.start(t);
   source.stop(t + .7);
 }
@@ -1629,9 +1640,10 @@ function presentCombatEvents(bornAt = time) {
   combatEvents.drain(event => {
     tacticalAudio?.consume(event, listener);
     if (event.type === 'shot') {
-      if (event.weaponType === 'mortar' && mortarLaunch && audioContext && audioMixer) {
-        if (playMortarLaunch(audioContext, mortarLaunch, audioMixer,
-          event.source.weaponClass === 'grenade-discharger' ? .48 : .9)) mortarLaunchesPlayed++;
+      if (event.weaponType === 'mortar' && event.source.weaponClass === 'grenade-discharger') {
+        sound('discharger', event.start);
+      } else if (event.weaponType === 'mortar' && mortarLaunch && audioContext && audioMixer) {
+        if (playMortarLaunch(audioContext, mortarLaunch, audioMixer)) mortarLaunchesPlayed++;
       } else if ((event.weaponType === 'infantry' || event.weaponType === 'tank' && event.sound === 'shot') && rifleAudio) {
         rifleReports.push(event);
       } else if (event.sound) sound(event.sound);
@@ -2173,6 +2185,7 @@ function beginMatch(initialSpawnId = null) {
     point.view.userData.update();
   }
   armorNavigate.reset();
+  breakoutArmorNavigate?.reset();
   dockArmorNavigate?.reset();
   clearTransient();
   enemies = [];
@@ -2194,6 +2207,7 @@ function beginMatch(initialSpawnId = null) {
     flag.material.color.setHex(objectives[index].owner === 'enemy' ? 0xb66551 : 0xa19469);
   }
   time = 0;
+  endedBattleSeconds = null;
   remaining = sihangCampaignMode ? sihangCampaign.stageRemaining : nanjingCampaignMode ? nanjingCampaign.stageRemaining : MATCH_SECONDS;
   kills = teamKills = deployments = 0;
   populationRefreshAt = 0;
@@ -2452,6 +2466,7 @@ function showOverlay(kind = 'pause', deathReason = null) {
     const narrationExpected = !(kind === 'commemoration' && nanjingCampaignMode && !nanjingCampaign.playerEscaped);
     const narration = narrationExpected ? endingNarration[kind] : null;
     if (battleEnding.start(kind, performance.now(), narration?.duration ?? 0)) {
+      endedBattleSeconds = simulationClock.snapshot.activeSeconds;
       $('battle-ending').hidden = false;
       $('battle-ending').style.opacity = '0';
       $('battle-ending').dataset.phase = 'fade';
@@ -2489,6 +2504,8 @@ function showOverlay(kind = 'pause', deathReason = null) {
   if (ended || dead) missionBriefing.hide();
   $('battle-results').hidden = !ended;
   if (ended) {
+    const duration = Math.floor(endedBattleSeconds ?? simulationClock.snapshot.activeSeconds);
+    $('result-duration').textContent = `游戏时间 ${Math.floor(duration / 60)}分${duration % 60}秒`;
     renderCasualtyStats($('result-casualties')); renderSquadScores($('result-squad-scores'));
     const playerScore = battleStats.snapshot.find(row => row.player);
     $('result-player-score').hidden = !playerScore;
@@ -3051,7 +3068,7 @@ function changeMember(index) {
 }
 
 function focusEmplacement(actor) {
-  if (state !== 'playing' || !actor || actor.health <= 0 || actor.vehicleId) return null;
+  if (state !== 'playing' || !actor || actor.health <= 0 || actor.vehicleId || actor.blastReaction) return null;
   return [...emplacements.values()].filter(point => point.health > 0 && (!point.operatorId ||
     entities.soldiers.get(point.operatorId)?.team === actor.team) &&
     (!point.retreatCover || sihangCampaign?.stage === 'sihang-retreat') &&
@@ -3106,7 +3123,7 @@ function occupyEmplacement(point, actor) {
   for (const id of new Set([point.operatorId, point.crewId])) {
     const previous = entities.soldiers.get(id);
     if (previous && previous !== actor) {
-      releaseEmplacement(previous, false);
+      releaseEmplacement(previous);
       previous.tactics.stationCooldownUntil = time + 8;
     }
   }
@@ -3472,7 +3489,7 @@ function hurt(actor, damage, source, weaponKind = 'rifle', hitZone = null, hitDi
     const reaction = actor.blastReaction, factory = actor.team === 'friendly' ? nraCharacter : ijaCharacter;
     if (factory && actor.nativeMotion) reaction.casualty = { ...placeActorCasualty(actor, reaction.casualty, factory), retainGun: true };
     reaction.lethal = Boolean(delayed);
-    releaseEmplacement(actor, false); releaseWeaponMount(actor.weaponMount);
+    releaseEmplacement(actor); releaseWeaponMount(actor.weaponMount);
     cancelAIMelee(actor); stopLocomotion(actor.locomotion);
     if (selected && dadaoEquipped) equipPrimary();
     actor.firingPose = null; actor.rifleReady = false;
@@ -3482,7 +3499,7 @@ function hurt(actor, damage, source, weaponKind = 'rifle', hitZone = null, hitDi
     if (actor.blastReaction) actor.blastReaction.lethal = true;
     playerInput.releaseFire(); held.aiming = false;
     stopLocomotion(actor.locomotion);
-    releaseEmplacement(actor, false); releaseWeaponMount(actor.weaponMount);
+    releaseEmplacement(actor); releaseWeaponMount(actor.weaponMount);
     if (selected && dadaoEquipped) equipPrimary();
     else if (actor.dadao) stowDadao(actor.dadao);
     cancelBayonet(actor.bayonet);
@@ -3970,7 +3987,7 @@ function renderGrenades() {
       new THREE.Vector3(grenade.position.x, grenade.position.y + .08, grenade.position.z), throwableProfile(grenade.kind).radius + 2))
     .sort((a, b) => a.detonateAt - b.detonateAt)[0] : null;
   warning.hidden = !nearby;
-  warning.textContent = nearby ? `${nearby.kind === 'explosive-pack' ? '炸药包' : '手榴弹'}危险 · 无法回掷，立即寻找掩护` : '';
+  warning.textContent = nearby ? `${nearby.kind === 'explosive-pack' ? '炸药包' : '手榴弹'}来袭` : '';
 }
 
 function fire() {
@@ -4077,6 +4094,7 @@ function fire() {
       const impact = actor ? { position: end, kind: null, flesh: true, direction: travel }
         : captureImpact(hit, end.clone().sub(muzzle).normalize());
       combatEvents.publish('impact', { ...impact, source }, time);
+      world.breakWindow?.(hit.object);
       if (hit.object.userData.vehicleId) {
         const hitVehicle = entities.vehicles.get(hit.object.userData.vehicleId);
         damageVehicle(hitVehicle, TYPES[unit.type].damage, source, unit.type === 'plane' ? 'aircraft-gun' : 'rifle');
@@ -4116,7 +4134,7 @@ function updateJapaneseArmor(transport, dt) {
   const gateRegroup = nanjingCampaignMode && nanjingCampaign.stage === 'withdrawal';
   const eastAssembly = encirclementMode && encirclement.phase === 2 && encirclement.breakout?.stage !== 'breakout';
   const dockLimited = nanjingCampaignMode && nanjingDockBufferActive(nanjingCampaign.stage);
-  const navigation = dockLimited ? dockArmorNavigate : armorNavigate;
+  let navigation = dockLimited ? dockArmorNavigate : armorNavigate;
   const vehicles = [...entities.vehicles.values()];
   const targets=sihangCampaignMode ? friendlyForces.filter(sihangEnemyTargetAllowed) : nanjingCampaignMode?[...friendlyForces.filter(nanjingEnemyPersonTargetAllowed),...nanjingCivilianAttackTargets()]:friendlyForces;
   const artillery = artilleryPositionTargets(emplacements.values(), world.groundHeight, entities.soldiers)
@@ -4132,6 +4150,8 @@ function updateJapaneseArmor(transport, dt) {
     ? objectives.find(point => point.id === (nanjingCampaign.dockActivated ? 'dock' : 'gate'))
     : objectives.find(point => !point.captured) ?? objectives[0];
   const crew = transport.seats.map(seat => entities.soldiers.get(seat.occupantId)).filter(actor => actor?.health > 0);
+  if (encirclementMode && crew[0]?.tactics.breakoutApproach && transport.position.x >= battleArea.maxX)
+    navigation = breakoutArmorNavigate;
   const gunner = transport.seats.filter(seat => seat.canFire).map(seat => entities.soldiers.get(seat.occupantId)).find(actor => actor?.health > 0);
   const supportDestination = sihangSupportContext && crew[0] ? sihangSupportGoal(crew[0]) : null;
   const protectedInfantry = sihangCampaignMode
@@ -4263,6 +4283,7 @@ function fireAutomaticShot(transport, shot, source, start, yaw, pitch, aircraft 
   const actor = hit.object.userData.actor;
   const impact = actor ? { position: end, kind: null, flesh: true, direction: travel } : captureImpact(hit, travel);
   combatEvents.publish('impact', { ...impact, source }, time);
+  world.breakWindow?.(hit.object);
   const damageKind = settings.antiAircraft ? 'anti-aircraft-gun' : aircraft ? 'aircraft-gun' : 'rifle';
   if (actor && actor.team !== transport.team) hurt(actor, settings.damage, source, damageKind, hit.object.userData.hitZone, travel, null, hit);
   const vehicle = entities.vehicles.get(hit.object.userData.vehicleId);
@@ -4959,10 +4980,12 @@ function renderSniperScope() {
 function squadCommand(follow) {
   if (unit.type !== 'infantry' && unit.type !== 'mortar') return;
   updateCamera(0);
+  if (!follow) updateMissionWorldMarkers();
   camera.getWorldDirection(direction);
   ray.set(camera.position, direction);
   ray.far = 65;
-  if (!follow) {
+  const marker = !follow ? pointedMissionMarker() : null;
+  if (!follow && !marker) {
     const origin = camera.position, end = origin.clone().addScaledVector(direction, ray.far);
     const people = actorGrid.near(origin.x, origin.z, ray.far).filter(actor =>
       actor !== controlledSoldier(entities) && actor.health > 0 && !actor.vehicleId &&
@@ -4990,16 +5013,23 @@ function squadCommand(follow) {
       return;
     }
   }
-  const hit = ray.intersectObjects(world.solids, false)[0];
+  const hit = marker ? null : ray.intersectObjects(world.solids, false)[0];
   ray.far = Infinity;
-  const target = hit ? hit.point : camera.position.clone().addScaledVector(direction, 45);
-  const objective = objectives.find(point => objectiveContainsPosition(point, target));
-  const attack = Boolean(objective);
-  const orderPoint = floorDestination({ x: target.x, y: target.y, z: target.z },
+  const target = marker ? new THREE.Vector3(marker.x, world.groundHeight(marker.x, marker.z), marker.z)
+    : hit ? hit.point : camera.position.clone().addScaledVector(direction, 45);
+  const objective = marker ? objectives.find(point => point.id === marker.id)
+    : objectives.find(point => objectiveContainsPosition(point, target));
+  const attack = Boolean(objective) && (!marker || objective.capturePoint !== false && objective.owner !== 'friendly');
+  let orderPoint = floorDestination({ x: target.x, y: target.y, z: target.z },
     { x: THREE.MathUtils.clamp(target.x, nanjingCampaignMode ? battleArea.minX + .5 : -100, 100),
       z: THREE.MathUtils.clamp(target.z, sihangCampaignMode ? battleArea.minZ : -100, sihangCampaignMode ? battleArea.maxZ : 100),
       ...(nanjingCampaignMode || sihangCampaignMode ? { y: world.walkHeight(target.x, target.z, target.y) } : {}) },
     world.town.buildings);
+  if (marker) {
+    const goal = reachableMissionOrder(orderPoint);
+    if (!goal) { toast('目标位置无法通行'); return; }
+    orderPoint = goal;
+  }
   if (!follow && sihangCampaignMode && (world.isDeepWater(orderPoint.x, orderPoint.z) ||
     circleBlocked(orderPoint.x, orderPoint.z, .42, movementObstacles(orderPoint.x, orderPoint.z), orderPoint.y))) {
     toast('标记位置无法通行 · 请指向道路或楼层地面');
@@ -5025,7 +5055,8 @@ function squadCommand(follow) {
     if (actor.tactics.cover) coverClaims.delete(actor.tactics.cover.id);
     actor.tactics.cover = null;
   }
-  toast(follow ? '小队命令：取消命令，跟随我' : attack ? `小队命令：进攻 ${objective.id} 据点` : '小队命令：移动并守住标记位置');
+  toast(follow ? '小队命令：取消命令，跟随我' : attack ? `小队命令：进攻 ${objective.id} 据点`
+    : marker ? `小队命令：前往${marker.shortName}` : '小队命令：移动并守住标记位置');
   battleVoiceEvent(follow ? 'order-follow' : attack ? 'order-advance' : 'order-hold', { command: true });
 }
 function personalDestination(actor, target) {
@@ -5118,7 +5149,7 @@ function sihangBridgeWorkRoute(actor, target) {
   return [];
 }
 
-function walkActor(actor, target, speed, dt, sprint = false, urgentConstrainedJog = false, sprintSpeed = null) {
+function walkActor(actor, target, speed, dt, sprint = false, urgentConstrainedJog = false, sprintSpeed = null, jogSpeed = null) {
   actor.locomotion.speed = 0; actor.locomotion.sprinting = false; actor.locomotion.mode = 'idle';
   if (nanjingDockMovementLimited(actor.position)) target = nanjingDockOutsideGoal(target, .6);
   if (sihangCampaignMode && !actor.friendly && !sihangNorthBank(target, .5))
@@ -5210,7 +5241,8 @@ function walkActor(actor, target, speed, dt, sprint = false, urgentConstrainedJo
     if (Math.cos(aimingHeading - heading) <= .8) pace = space.constrained ? 'walk' : 'jog';
   }
   sprint = pace === 'sprint';
-  const paceSpeed = pace === 'sprint' && sprintSpeed !== null ? sprintSpeed : profile[pace];
+  const paceSpeed = pace === 'sprint' && sprintSpeed !== null ? sprintSpeed :
+    pace === 'jog' && jogSpeed !== null ? jogSpeed : profile[pace];
   speed = Math.hypot(target.x - pos.x, target.z - pos.z) > 1.3 ? paceSpeed : Math.min(speed, paceSpeed);
   if (actor.formation.sihangDemolition) { pace = 'jog'; speed = profile.jog + .65; sprint = false; }
   const inCaptureArea = objectives.some(point => objectiveContainsPosition(point, pos));
@@ -5759,7 +5791,9 @@ function tryAIMelee(actor, target, dt) {
   const obstacles = movementObstacles(position.x, position.z);
   const profile = FOOT_SPEEDS[actor.groundType];
   const sprint = !actor.locomotion.exhausted && actor.locomotion.stamina > 0;
-  const speed = sprint ? target.civilian && hasBayonet(actor) ? CIVILIAN_BAYONET_SPRINT_SPEED : profile.sprint : profile.jog;
+  const civilianChase = target.civilian && hasBayonet(actor);
+  const speed = civilianChase ? sprint ? CIVILIAN_BAYONET_SPRINT_SPEED : CIVILIAN_BAYONET_JOG_SPEED :
+    sprint ? profile.sprint : profile.jog;
   const step = Math.min(distance - reach + .05, speed * dt * steering.speed);
   const beforeX = position.x, beforeZ = position.z;
   (sihangCampaignMode || nanjingDockMovementLimited(position) ? moveInfantry : world.moveInfantry)(
@@ -5879,7 +5913,9 @@ function breakoutDestination(actor) {
       Math.abs(actor.position.z - EAST_BREAKOUT.z) < 3)
       actor.tactics.breakoutApproach = true;
     destination = actor.tactics.breakoutApproach
-      ? { x: EAST_BREAKOUT.exitX + 2, z: EAST_BREAKOUT.z } : BREAKOUT_COUNTERATTACK_POINT;
+      ? { x: actor.vehicleId && actor.position.x >= battleArea.maxX
+        ? EAST_BREAKOUT.armorDestinationX : EAST_BREAKOUT.destinationX, z: EAST_BREAKOUT.z }
+      : BREAKOUT_COUNTERATTACK_POINT;
   } else {
     const group=breakoutGroupDestination(breakoutGroupNumber(actor.formation));
     destination={x:group.x+(actor.index%3-1)*1.5,z:group.z+(Math.floor(actor.index/3)-1.5)*1.5};
@@ -5893,7 +5929,9 @@ function breakoutDestination(actor) {
       z: destination.z + Math.sin(side * Math.PI / 8) * offset });
   }
   const point = candidates.find(point => !circleBlocked(point.x, point.z, radius, world.obstacles,
-    world.groundHeight(point.x, point.z)));
+    world.groundHeight(point.x, point.z), 1.75,
+    actor.vehicleId && actor.tactics.breakoutApproach && actor.position.x >= battleArea.maxX
+      ? EAST_BREAKOUT.armorBounds : undefined));
   if (!point) throw new Error('No physically clear eastern breakout destination');
   actor.tactics.breakoutGoal = { signature, point: { ...point, y: world.groundHeight(point.x, point.z), transit: true } };
   return actor.tactics.breakoutGoal.point;
@@ -5905,7 +5943,8 @@ function resolveEastGateEscapes() {
     const position = actor.position;
     if(crossedEastGate(actor.tactics.breakoutPreviousPosition,position))actor.tactics.passedEastGate=true;
     actor.tactics.breakoutPreviousPosition={x:position.x,y:position.y,z:position.z};
-    return actor.tactics.passedEastGate && position.x >= EAST_BREAKOUT.exitX &&
+    return actor.tactics.passedEastGate &&
+      position.x >= (actor.vehicleId ? EAST_BREAKOUT.armorExitX : EAST_BREAKOUT.exitX) &&
       Math.abs(position.z - EAST_BREAKOUT.z) <= EAST_BREAKOUT.halfWidth + 2 &&
       recordEncirclementEscape(encirclement, actor.id);
   });
@@ -8055,7 +8094,8 @@ function pursueNanjingCivilian(actor, civilian, dt) {
         target.z < NANJING_CIVILIAN_RIVER_NORTH_BANK_Z) {
         goal.x = -24; goal.z = NANJING_CIVILIAN_RIVER_NORTH_BANK_Z - 1;
       }
-      walkActor(actor, goal, CIVILIAN_BAYONET_SPRINT_SPEED, dt, true, false, CIVILIAN_BAYONET_SPRINT_SPEED);
+      walkActor(actor, goal, CIVILIAN_BAYONET_SPRINT_SPEED, dt, true, true,
+        CIVILIAN_BAYONET_SPRINT_SPEED, CIVILIAN_BAYONET_JOG_SPEED);
     }
     return true;
   }
@@ -8911,6 +8951,77 @@ function currentMissionTargets() {
     objectives, player: allies[current]?.position, eastGate: EAST_BREAKOUT });
 }
 
+const missionMarkerNodes = new Map();
+let visibleMissionMarkers = [];
+function updateMissionWorldMarkers() {
+  const container = $('mission-world-markers');
+  if (state !== 'playing') {
+    container.hidden = true;
+    visibleMissionMarkers = [];
+    return;
+  }
+  container.hidden = false;
+  const markers = [], ids = new Set();
+  for (const target of currentMissionTargets()) {
+    ids.add(target.id);
+    let node = missionMarkerNodes.get(target.id);
+    if (!node) {
+      node = document.createElement('div');
+      node.className = 'mission-world-marker';
+      node.append(document.createElement('strong'), document.createElement('small'));
+      container.append(node);
+      missionMarkerNodes.set(target.id, node);
+    }
+    const worldPoint = new THREE.Vector3(target.x, world.groundHeight(target.x, target.z) + 3, target.z);
+    const projected = worldPoint.clone().project(camera);
+    const inFront = worldPoint.clone().applyMatrix4(camera.matrixWorldInverse).z < 0;
+    node.hidden = !inFront || projected.z < -1 || projected.z > 1 ||
+      Math.abs(projected.x) > .95 || Math.abs(projected.y) > .95;
+    if (node.hidden) continue;
+    const x = (projected.x + 1) * innerWidth / 2, y = (1 - projected.y) * innerHeight / 2;
+    node.style.left = `${x}px`; node.style.top = `${y}px`;
+    node.style.color = target.color;
+    const distance = Math.round(Math.hypot(target.x - camera.position.x, target.z - camera.position.z));
+    const label = `${target.shortName} · ${distance}米`;
+    if (node.firstChild.textContent !== target.label) node.firstChild.textContent = target.label;
+    if (node.lastChild.textContent !== label) node.lastChild.textContent = label;
+    markers.push({ ...target, screenX: x, screenY: y });
+  }
+  for (const [id, node] of missionMarkerNodes) if (!ids.has(id)) {
+    node.remove();
+    missionMarkerNodes.delete(id);
+  }
+  visibleMissionMarkers = markers;
+}
+
+function pointedMissionMarker() {
+  const currentIds = new Set(currentMissionTargets().map(target => target.id));
+  return visibleMissionMarkers.filter(marker => currentIds.has(marker.id))
+    .map(marker => ({ marker, distance: Math.hypot(marker.screenX - innerWidth / 2, marker.screenY - innerHeight / 2) }))
+    .filter(item => item.distance <= 24)
+    .sort((a, b) => a.distance - b.distance)[0]?.marker ?? null;
+}
+
+function reachableMissionOrder(point) {
+  const player = controlledSoldier(entities), candidates = [point];
+  for (const radius of [1.5, 3, 5]) for (let index = 0; index < 8; index++) {
+    const angle = index * Math.PI / 4;
+    candidates.push({ x: point.x + Math.cos(angle) * radius, z: point.z + Math.sin(angle) * radius });
+  }
+  const planner = nanjingDockMovementLimited(player.position) ? dockNavigate : navigate;
+  for (const candidate of candidates) {
+    const goal = { ...candidate, y: world.walkHeight(candidate.x, candidate.z, point.y ?? 0) };
+    if (goal.x < battleArea.minX || goal.x > battleArea.maxX ||
+      goal.z < battleArea.minZ || goal.z > battleArea.maxZ ||
+      world.isDeepWater?.(goal.x, goal.z) ||
+      circleBlocked(goal.x, goal.z, .42, movementObstacles(goal.x, goal.z), goal.y)) continue;
+    if (Math.hypot(player.position.x - goal.x, player.position.z - goal.z) <= 2) return goal;
+    const end = planner(player.position, goal).at(-1);
+    if (end && Math.hypot(end.x - goal.x, end.z - goal.z) <= 2) return goal;
+  }
+  return null;
+}
+
 function renderMemberRoles(deployedType) {
   const container = $('members'), foot = ['infantry', 'mortar'].includes(deployedType);
   const signature = `${deployedType}:${allies.map(actor => actor.id).join('|')}`;
@@ -9535,6 +9646,7 @@ function tickFrame(now) {
   camera.translateX(blastMotion.x); camera.translateY(blastMotion.y);
   camera.rotation.x += blastMotion.pitch; camera.rotation.y += blastMotion.yaw; camera.rotation.z += blastMotion.roll;
   camera.updateMatrixWorld(true);
+  updateMissionWorldMarkers();
   world.updateWater?.(time);
   world.buildingFire.update(time, { smoke: graphics.snapshot.effects.smoke, low: graphics.snapshot.preset === 'low' });
   for (const puff of world.smoke) {
@@ -9549,7 +9661,7 @@ function tickFrame(now) {
     sihangNight.update(sihangCampaign);
     world.setNightLighting(sihangNight.snapshot.transition);
   }
-  if (sihangCampaignMode && world.updateFlag) world.updateFlag(time);
+  if (world.updateFlag) world.updateFlag(time);
   else for (const flag of world.flags) if (!flag.userData.groundCaptureMarker) flag.rotation.y = Math.sin(now * .0015) * .08;
   updateDoorPrompt();
   renderGrenades();
@@ -9740,6 +9852,7 @@ $('back-menu').addEventListener('click', () => {
   vehicleRenderer.clear();
   resetEntities(entities); resetDeathTransfer(deathTransfer);
   armorNavigate.reset();
+  breakoutArmorNavigate?.reset();
   playerInput.reset(); controlEvents.clear();
   mechanicalAudio?.reset();
   controlBinding = null;
@@ -10064,7 +10177,7 @@ function dispatchControlCommand(action, payload) {
   }
   const command = playerInput.capture(action, payload);
   const result = playerInput.execute(command, controlOwner(entities), !fatal && state === 'playing' && controlledSoldier(entities)?.health > 0, performControlCommand);
-  if (result.status === 'rejected') toast(result.reason === 'stale-owner' ? '控制对象已改变，旧操作已取消' : '当前操作已取消');
+  if (result.status === 'rejected' && result.reason !== 'stale-owner') toast('当前操作已取消');
   presentControlEvents();
   return result;
 }
