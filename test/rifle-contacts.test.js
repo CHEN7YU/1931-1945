@@ -5,7 +5,8 @@ import * as T from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { prepareNraRig } from '../src/nra-rig.js';
 import { createNraRiflePose } from '../src/nra-rifle-pose.js';
-import { createNativeGaitProfile, applyNativeFootCycle, applyNativeBodyLean } from '../src/nra-gait.js';
+import { createNativeGaitProfile, applyNativeFootCycle, applyNativeBodyLean, createNativeGaitProjection } from '../src/nra-gait.js';
+import { updateFootContacts } from '../src/foot-contact.js';
 import { createNraMotion, sampleNraMotion } from '../src/nra-motion.js';
 import { createNativePosturePoses } from '../src/nra-posture-pose.js';
 import { rifleWorldModel } from '../src/rifle-model.js';
@@ -58,6 +59,35 @@ test('real native hands contact the stock with neutral wrist alignment, determin
     }
     ['LeftForeArm', 'LeftHand', 'RightForeArm', 'RightHand'].forEach((name, i) => assert.deepEqual(bones.get(name).position, lengths[i]));
   }
+});
+
+test('real soldier gait handles a displaced planted contact without changing bone lengths or soldier state', () => {
+  const { root, actor, bones, feet, rest } = fixture(false), reports = [];
+  Object.assign(actor, { id: 'moving-soldier', health: 100, team: 'friendly', stance: 'standing' });
+  actor.nativeMotion.profile.restFeet = Object.fromEntries(['Left', 'Right'].map(side =>
+    [side.toLowerCase(), { x: feet[side].x, z: feet[side].z }]));
+  const gait = { jog: 0, walkStride: 1.25, runStride: 1.6, walkContact: .52,
+    runContact: .4, walkClearance: .04, heelHeight: .2 };
+  updateFootContacts(actor, gait, .1, .01);
+  for (let step = 0; step < 2; step++) {
+    actor.position.x += .55;
+    updateFootContacts(actor, gait, .1, .55);
+  }
+  const contacts = structuredClone(actor.nativeMotion.footContacts);
+  for (const item of rest) { item.bone.position.copy(item.position); item.bone.quaternion.copy(item.rotation); }
+  root.position.copy(actor.position); root.updateMatrixWorld(true);
+  const lengths = ['LeftLeg', 'LeftFoot', 'RightLeg', 'RightFoot'].map(name => bones.get(name).position.toArray());
+  const motion = { ...sampleNraMotion(actor, false), ...gait, weight: 1, upright: 1, hipDrop: .04,
+    walkPhase: .1, runPhase: .1, footContacts: actor.nativeMotion.footContacts };
+  const project = createNativeGaitProjection(root, bones, feet, () => 0,
+    (error, context) => reports.push({ error, context }));
+  const result = project(actor, motion);
+  assert.deepEqual(reports, []);
+  assert.equal(result.legPose.kind, 'native-foot-cycle');
+  assert.ok(result.legPose.left.error < 1e-5 && result.legPose.right.error < 1e-5);
+  assert.deepEqual(actor.nativeMotion.footContacts, contacts);
+  assert.deepEqual(actor.position.toArray(), [1.1, 0, 0]);
+  assert.deepEqual(['LeftLeg', 'LeftFoot', 'RightLeg', 'RightFoot'].map(name => bones.get(name).position.toArray()), lengths);
 });
 
 test('sprint elbow follow changes only the bend plane while keeping real rifle contacts stable', () => {

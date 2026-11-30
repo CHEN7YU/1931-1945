@@ -2003,7 +2003,12 @@ export function sampleDadaoWorldCut(pose) {
 export function sampleDadaoWorldGrip(pose, side) {
   const phases = keys[pose.style === 1 ? 1 : 0];
   const rows = phases[pose.phase === 'ready' ? 'windup' : pose.phase];
-  if (!rows) throw new RangeError(`Unknown dadao world grip phase: ${pose.phase}`);
+  if (!rows) {
+    if (pose.phase === 'stowed') throw new RangeError('Unexpected stowed dadao world grip phase');
+    if (pose.phase === 'charge') throw new RangeError('Unexpected charge dadao world grip phase');
+    if (pose.phase == null) throw new RangeError('Missing dadao world grip phase');
+    throw new RangeError(`Unknown dadao world grip phase: ${pose.phase}`);
+  }
   const t = pose.phase === 'ready' ? 0 : MathUtils.clamp(pose.progress, 0, 1) * (rows.length - 1);
   const at = Math.floor(t), next = Math.min(rows.length - 1, at + 1), offset = side === 'right' ? 0 : 2;
   return [0, 1].map(i => MathUtils.lerp(rows[at][offset + i], rows[next][offset + i], t - at));

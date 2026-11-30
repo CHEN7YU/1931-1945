@@ -45,6 +45,53 @@ test('real leg IK uses the simulation-owned planted contact when moving and turn
   }
 });
 
+test('a planted contact that moves outside leg reach is projected safely without stretching or changing the soldier', () => {
+  const { root, bones, restFeet } = legs(), reports = [];
+  const gait = { jog: 0, walkStride: 1.25, runStride: 1.6, walkContact: .52,
+    runContact: .4, walkClearance: .04, heelHeight: .2 };
+  const actor = { id: 'moving-soldier', health: 100, team: 'friendly', stance: 'standing',
+    heading: 0, position: root.position, nativeMotion: { weight: 1, profile: {
+      restFeet: Object.fromEntries(['Left', 'Right'].map(side =>
+        [side.toLowerCase(), { x: restFeet[side].x, z: restFeet[side].z }])),
+    } } };
+  updateFootContacts(actor, gait, .1, .01);
+  for (let step = 0; step < 2; step++) {
+    actor.position.x += .55;
+    updateFootContacts(actor, gait, .1, .55);
+  }
+  root.updateMatrixWorld(true);
+  const contacts = structuredClone(actor.nativeMotion.footContacts);
+  const lengths = ['Left', 'Right'].flatMap(side => [bones.get(`${side}Leg`).position.toArray(),
+    bones.get(`${side}Foot`).position.toArray()]);
+  const motion = { weight: 1, upright: 1, hipDrop: .04, legLift: .55,
+    walkPhase: .1, runPhase: .1, ...gait, footContacts: actor.nativeMotion.footContacts };
+  const project = createNativeGaitProjection(root, bones, restFeet, () => 0,
+    (error, context) => reports.push({ error, context }));
+  const result = project(actor, motion);
+  assert.deepEqual(reports, []);
+  assert.equal(result.legPose.kind, 'native-foot-cycle');
+  assert.ok(result.legPose.left.error < 1e-5 && result.legPose.right.error < 1e-5);
+  assert.ok(Math.abs(bones.get('LeftFoot').getWorldPosition(new Vector3()).y - restFeet.Left.y) < 1e-5);
+  assert.deepEqual(actor.nativeMotion.footContacts, contacts);
+  assert.deepEqual(actor.position.toArray(), [1.1, 0, 0]);
+  assert.deepEqual(['Left', 'Right'].flatMap(side => [bones.get(`${side}Leg`).position.toArray(),
+    bones.get(`${side}Foot`).position.toArray()]), lengths);
+});
+
+test('a genuinely unreachable walking surface still reports a classified pose failure', () => {
+  const { root, bones, restFeet } = legs(), reports = [];
+  const actor = { id: 'raised-surface', health: 100, team: 'friendly', stance: 'standing',
+    position: root.position };
+  const motion = { weight: 1, upright: 1, hipDrop: .04, legLift: .55, jog: 0,
+    walkPhase: .1, runPhase: .1, walkStride: 1.25, runStride: 1.6 };
+  const project = createNativeGaitProjection(root, bones, restFeet, () => 2,
+    (error, context) => reports.push({ error, context }));
+  assert.equal(project(actor, motion).legPose.recovered, true);
+  assert.equal(reports.length, 1);
+  assert.ok(reports[0].error instanceof NativeGaitReachError);
+  assert.match(reports[0].error.message, /Native low-step foot is unreachable/);
+});
+
 test('resting legs on raised local support resolve the inner reach without stretching or throwing during anatomy sampling', () => {
   for (const floor of [.73, .75, .77, 1.2]) for (const yaw of [0, 1.3, Math.PI]) {
     const { root, bones, restFeet } = legs();

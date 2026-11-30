@@ -169,23 +169,17 @@ export function applyNativeFootCycle(root, bones, motion, restFeet, groundAt) {
     local.z += travelZ * (1 - turning);
     local.applyAxisAngle(new Vector3(0, 1, 0), turn.yaw * turning);
     root.localToWorld(local);
+    const walkingX = local.x, walkingZ = local.z;
     const contact = turning < .001 ? motion.footContacts?.[side.toLowerCase()] : null;
     if (contact) { local.x = contact.x; local.z = contact.z; }
+    const upperLength = origin.distanceTo(bend), lowerLength = bend.distanceTo(source);
+    const reach = upperLength + lowerLength - 1e-5;
+    if (contact && Math.hypot(local.x - origin.x, local.z - origin.z) > reach) {
+      local.x = walkingX; local.z = walkingZ;
+    }
     const floor = groundAt(local.x, local.z), lift = (walk.lift + (run.lift - walk.lift) * motion.jog) * (1 - turning) + turn.lift * turning;
     target.set(local.x, floor + restFeet[side].y + lift, local.z);
-    const upperLength = origin.distanceTo(bend), lowerLength = bend.distanceTo(source);
-    const reach = upperLength + lowerLength - 1e-5, minimum = Math.abs(upperLength - lowerLength) + 1e-5;
-    const horizontal = Math.hypot(target.x - origin.x, target.z - origin.z);
-    const lowest = origin.y - Math.sqrt(Math.max(0, reach * reach - horizontal * horizontal));
-    target.y = Math.max(lowest, target.y);
-    if (origin.distanceTo(target) < minimum) {
-      // Rising from a folded pose can put the planted foot inside the two-bone inner reach.
-      const outward = new Vector3(target.x - origin.x, 0, target.z - origin.z);
-      if (outward.lengthSq() < 1e-10) outward.set(side === 'Left' ? -1 : 1, 0, 0).applyQuaternion(facing);
-      outward.normalize().multiplyScalar(Math.sqrt(Math.max(0, minimum * minimum - (target.y - origin.y) ** 2)));
-      target.x = origin.x + outward.x; target.z = origin.z + outward.z;
-    }
-
+    limitFootReach(origin, bend, source, target, side === 'Left' ? -1 : 1, facing, 0, false);
     const solved = solveArm(upper, knee, foot, target, new Vector3(0, 0, -1).applyQuaternion(facing));
     if (!solved.reachable || solved.error > .01) throw new NativeGaitReachError(`Native low-step foot is unreachable: ${side}`, {
       side, target: target.toArray(), origin: origin.toArray(), reach, error: solved.error });
@@ -205,19 +199,21 @@ export function applyNativeFootCycle(root, bones, motion, restFeet, groundAt) {
   return result;
 }
 
-function limitFootReach(origin, bend, source, target, sign, facing) {
+function limitFootReach(origin, bend, source, target, sign, facing, fallbackZ = .2, clampOuter = true) {
   const upperLength = origin.distanceTo(bend), lowerLength = bend.distanceTo(source);
   const reach = upperLength + lowerLength - 1e-5, minimum = Math.abs(upperLength - lowerLength) + 1e-5;
   const horizontal = Math.hypot(target.x - origin.x, target.z - origin.z);
   target.y = Math.max(target.y, origin.y - Math.sqrt(Math.max(0, reach * reach - horizontal * horizontal)));
   if (origin.distanceTo(target) < minimum) {
     const outward = new Vector3(target.x - origin.x, 0, target.z - origin.z);
-    if (outward.lengthSq() < 1e-10) outward.set(sign, 0, .2).applyQuaternion(facing);
+    if (outward.lengthSq() < 1e-10) outward.set(sign, 0, fallbackZ).applyQuaternion(facing);
     outward.normalize().multiplyScalar(Math.sqrt(Math.max(0, minimum * minimum - (target.y - origin.y) ** 2)));
     target.x = origin.x + outward.x; target.z = origin.z + outward.z;
   }
-  const displacement = target.clone().sub(origin);
-  if (displacement.length() > reach) target.copy(origin).add(displacement.clampLength(minimum, reach));
+  if (clampOuter) {
+    const displacement = target.clone().sub(origin);
+    if (displacement.length() > reach) target.copy(origin).add(displacement.clampLength(minimum, reach));
+  }
 }
 
 export function applyNativeRestStance(root, bones, motion, restFeet, groundAt) {

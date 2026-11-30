@@ -2,8 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import { swordRig, swordBodyVolumes, segmentClearance } from '../scripts/lib/dadao-rig.mjs';
+import { sanitizedRuntimeError } from '../src/performance-schema.js';
 
 const rig = await swordRig();
+
+test('invalid sword view phases remain errors with distinguishable anonymous source locations', () => {
+  const frames = [];
+  for (const phase of ['stowed', 'charge', undefined, 'private-unknown-value']) {
+    let error;
+    try { rig.sample({ phase, progress: .5, style: 0 }); } catch (caught) { error = caught; }
+    assert.ok(error instanceof RangeError);
+    const report = sanitizedRuntimeError(error, { recovered: true, stage: 'battle' });
+    assert.equal(report.code, 'unclassified-runtime');
+    assert.ok(!JSON.stringify(report).includes('private-unknown-value'));
+    assert.match(report.frames[0], /^dadao-world-grips\.js:\d+:\d+$/);
+    frames.push(report.frames[0]);
+  }
+  assert.equal(new Set(frames).size, frames.length);
+});
 
 test('both complete sword cycles keep thick upper arms, forearms and hands outside the head neck and upper chest', () => {
   let minimum = Infinity;

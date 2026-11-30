@@ -17,6 +17,9 @@ function enterJiangyin() {
 }
 
 function showBriefing() {
+  document.getElementById('squad-step').hidden = true;
+  document.getElementById('confirm-campaign').hidden = false;
+  document.getElementById('player-identity').hidden = true;
   const description = document.getElementById('campaign-description');
   if (description) { description.textContent = JIANGYIN_CAMPAIGN.description; description.hidden = false; }
   const history = document.getElementById('campaign-history');

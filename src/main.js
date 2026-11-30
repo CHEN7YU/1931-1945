@@ -3136,6 +3136,8 @@ function occupyEmplacement(point, actor) {
     }
   }
   const personal = actor === controlledSoldier(entities);
+  const restorePrimaryView = personal && unit.type === 'infantry' &&
+    (dadaoEquipped || toolEquipped || grenadeEquipped && !weapon?.userData.rifle);
   if (personal) resetControlledSimulation();
   releaseWeaponMount(actor.weaponMount);
   point.operatorId = actor.id; point.weapon.ownerId = actor.id; point.team = actor.team;
@@ -3145,7 +3147,9 @@ function occupyEmplacement(point, actor) {
   actor.heading = point.yaw; actor.lookPitch = point.pitch;
   stopLocomotion(actor.locomotion);
   if (personal) {
-    bindControlInput(); refreshWeaponVisibility();
+    bindControlInput();
+    if (restorePrimaryView) renderEquippedTool();
+    else refreshWeaponVisibility();
     $('weapon-name').textContent = EMPLACEMENT_PROFILES[point.profile].name;
     toast(point.profile === 'bofors75' ? '1 炮手位 · 2 行军位 · WASD推炮／转向 · F 离开'
       : '左键射击 · 右键瞄准 · R 装填 · F 离开阵地');

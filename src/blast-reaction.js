@@ -80,6 +80,9 @@ export function blastCasualty(actor) {
   return { ...state.casualty, time: -sample.progress, duration: 1,
     yaw: state.casualty.yaw, blastRoll: sample.rolled * .35,
     recovery: sample.recovery, motion: { ...state.casualty.motion, weight: 0, speed: 0,
+      // Knockdown owns the body now; a cancelled sword cannot retain its planted-step pose.
+      upperBody: state.casualty.motion?.dadao ? { yaw: 0, pitch: 0, roll: 0, lift: 0, lateral: 0 }
+        : state.casualty.motion?.upperBody,
       footContacts: null, headAim: null, rifleOperation: null, dadao: null, bayonet: null,
       turn: { weight: 0, phase: 0, direction: 1 } } };
 }
