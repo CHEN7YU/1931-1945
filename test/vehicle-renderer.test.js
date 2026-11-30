@@ -13,6 +13,37 @@ function fixture() {
   const plane = createVehicleEntity(registry, { id: 'plane-1', unitId: 'air', team: 'friendly', type: 'plane', position: new THREE.Vector3(30, 20, -10) });
   return { registry, scene, tank, plane, renderer: createVehicleRenderer(scene) };
 }
+test('reserved vehicle views warm without simulation identities and are reused by actual deployment', async () => {
+  const { registry, plane, renderer, scene } = fixture();
+  const before = JSON.stringify([...registry.vehicles.values()]);
+  await renderer.prepareReserves([{ reserve: true, type: 'plane', team: 'friendly', aircraftCount: 1 }],
+    { yieldTask: async () => {} });
+  assert.equal(JSON.stringify([...registry.vehicles.values()]), before);
+  assert.equal(renderer.snapshot.count, 0);
+  assert.equal(renderer.reserveCount, 1);
+  const reserved = scene.children[0], camera = new THREE.PerspectiveCamera();
+  assert.equal(reserved.visible, false);
+  const previous = reserved.position.clone();
+  const restore = renderer.prepareBattleViews(camera);
+  assert.equal(reserved.visible, true);
+  assert.notDeepEqual(reserved.position, previous);
+  restore();
+  assert.equal(reserved.visible, false);
+  assert.deepEqual(reserved.position, previous);
+  renderer.update([plane], 1);
+  assert.equal(renderer.model(plane.id), reserved);
+  assert.equal(renderer.reserveCount, 0);
+  const ray = new THREE.Raycaster(plane.position.clone().add(new THREE.Vector3(0, 0, 15)),
+    new THREE.Vector3(0, 0, -1), 0, 30);
+  assert.equal(ray.intersectObject(reserved, true)[0].object.userData.vehicleId, plane.id);
+  renderer.clear();
+  assert.equal(scene.children.length, 0);
+  await renderer.prepareReserves([{ reserve: true, type: 'plane', team: 'friendly', aircraftCount: 1 }],
+    { yieldTask: async () => {} });
+  renderer.clear();
+  assert.equal(renderer.reserveCount, 0, 'restart also removes unclaimed prepared views');
+  assert.equal(scene.children.length, 0);
+});
 test('fully submerged aircraft presentation is removed without deleting its original score identity', () => {
   const { registry, plane, renderer, scene } = fixture();
   renderer.update(registry.vehicles.values());

@@ -26,6 +26,22 @@ test('all 100 enemy identities use Japanese near/far views without changing comb
   }
   const renderer = createIjaForceRenderer(scene, camera, view());
   await renderer.prepare({ async compileAsync() {} });
+  const preparedMeshes = renderer.root.children.filter(node => node.isInstancedMesh);
+  const resourceKey = mesh => `${mesh.material.uuid}:${mesh.geometry.uuid}`;
+  const drawable = mesh => !Object.values(mesh.geometry.morphAttributes).some(frames => frames.length) ||
+    mesh.morphTexture !== null;
+  const expectedResources = new Set(preparedMeshes.filter(drawable).map(resourceKey));
+  const restoreWarmup = renderer.prepareBattleViews([], 0, null);
+  const warmedMeshes = preparedMeshes.filter(mesh => mesh.visible && mesh.count > 0);
+  assert.ok(warmedMeshes.every(drawable), 'unused coarse action views must not draw without morph instance weights');
+  assert.deepEqual(new Set(warmedMeshes.map(resourceKey)),
+    expectedResources, 'every distinct animation geometry needs a loading draw, even with an identical shader');
+  const warmViews = renderer.root.children.filter(node => node.isGroup && node.visible);
+  assert.equal(warmViews.length, 2, 'reserved enemy regular and officer skinning variants receive loading draws');
+  assert.equal(renderer.snapshot.assigned, 0, 'warmup previews are not combatants');
+  assert.equal(renderer.excludedIds.size, 0);
+  restoreWarmup();
+  assert.ok(warmViews.every(node => !node.visible), 'loading previews are hidden before play');
   const actors = Array.from({ length: 100 }, (_, index) => {
     const actor = { id: `enemy-${index}`, unitId: `enemy-${Math.floor(index / 10)}`, team: 'enemy', heading: Math.PI,
       health: 100, model: new THREE.Group(), position: new THREE.Vector3((index % 10 - 5) * 1.5, 0, -5 - Math.floor(index / 10) * 4),

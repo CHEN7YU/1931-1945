@@ -4,7 +4,7 @@ import { circleBlocked, createNavigator, segmentClear, setMapBounds } from '../s
 import { obstacleLookup } from '../src/spatial.js';
 import { NANJING_CIVILIAN_COUNT, civilianWaitingSlot, civilianWaypointReached, moveCivilianInCrowd, animateCivilianWaiting,
   nanjingOpeningCivilianStart, nanjingOpeningCivilianReleaseAt, civilianPaceMultiplier,
-  releaseNanjingCivilianWave, createCivilianCrowdPlanner, rejoinCivilianRoute,
+  releaseNanjingCivilianWave, createCivilianCrowdPlanner, createCivilianPeerLookup, rejoinCivilianRoute,
   activateCivilianEvacuation, closestCivilianForBoat, civilianBoardingSpeed,
   civilianForwardWaypoint, reserveCivilianWaitingSlot, civilianWaitingDrift, prepareOpeningCivilian,
   openingSourceHiddenByCover } from '../src/civilian-crowd.js';
@@ -233,6 +233,49 @@ test('a moving civilian cannot pass through a waiting person or a solid barrier'
   const dock = { position: { x: -109, y: 0, z: -80 }, userData: { civilianId: 2 } };
   moveCivilianInCrowd(dock, { x: -110, z: -80 }, .1, [dock], []);
   assert.equal(dock.position.y, .36, 'feet stand on the platform instead of sinking through its planks');
+});
+
+test('spatial civilian peers preserve full-scan crowd movement, ordering and cached leaders', () => {
+  const starts = [];
+  for (let index = 0; index < 6; index++) {
+    starts.push({ x: -3 + index * .72, z: 0, target: { x: 8, z: 0 } });
+    starts.push({ x: 3 - index * .72, z: .45, target: { x: -8, z: .45 } });
+  }
+  starts.push({ x: 0, z: -6, target: { x: 8, z: -6 }, yieldTo: 13,
+    yieldPoint: { x: 0, z: -6.9 } });
+  starts.push({ x: 10, z: -6, target: { x: 20, z: -6 } });
+  for (let index = 0; index < 10; index++)
+    starts.push({ x: 30 + index * 4, z: 20, target: { x: 40 + index * 4, z: 20 } });
+  const createPeople = () => starts.map((start, civilianId) => ({
+    position: { x: start.x, y: 0, z: start.z },
+    userData: { civilianId, route: [start.target], waypoint: 0, crowdTarget: { ...start.target },
+      crowdBestDistance: Math.hypot(start.target.x - start.x, start.target.z - start.z),
+      crowdStalled: 0, crowdDirection: { x: Math.sign(start.target.x - start.x), z: 0 },
+      crowdYieldTo: start.yieldTo ?? null, crowdYieldPoint: start.yieldPoint ?? null },
+  }));
+  const fullScan = createPeople(), indexed = createPeople(), lookup = createCivilianPeerLookup();
+  lookup.setPeers(indexed);
+  const targets = starts.map(start => start.target);
+  const snapshot = people => people.map(person => ({
+    position: { x: person.position.x, z: person.position.z },
+    yieldTo: person.userData.crowdYieldTo,
+    yieldPoint: person.userData.crowdYieldPoint,
+    path: person.userData.crowdPath,
+    stalled: person.userData.crowdStalled,
+  }));
+  let observedYield = false;
+  for (let frame = 0; frame < 60; frame++) {
+    for (let index = 0; index < fullScan.length; index++) {
+      moveCivilianInCrowd(fullScan[index], targets[index], .15, fullScan, []);
+      moveCivilianInCrowd(indexed[index], targets[index], .15, indexed, [], [], null, null, true, lookup);
+      lookup.update(indexed[index]);
+      observedYield ||= fullScan[index].userData.crowdYieldTo !== null;
+    }
+    assert.deepEqual(snapshot(indexed), snapshot(fullScan), `crowd parity at frame ${frame}`);
+  }
+  assert.equal(lookup.getById(13), indexed[13]);
+  assert.ok(observedYield, 'the comparison exercises crowd-yield selection');
+  assert.ok(lookup.near(0, 0).length < indexed.length, 'distant civilians are excluded from local candidate scans');
 });
 
 test('a dock civilian resumes its route after yielding when the leader is behind it', () => {

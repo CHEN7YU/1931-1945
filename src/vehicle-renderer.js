@@ -1,11 +1,15 @@
 import { tankModel, planeModel } from './world.js';
 import { chiHaModel, animateChiHa } from './chi-ha-model.js';
 import { CHI_HA } from './chi-ha.js';
-import { InstancedMesh, InstancedBufferAttribute, Matrix4 } from 'three';
+import { InstancedMesh, InstancedBufferAttribute, Matrix4, Vector3 } from 'three';
 import { animateVickersTracks } from './vehicle-model.js';
+import { yieldStartupTask } from './startup-work.js';
 
 export function createVehicleRenderer(scene) {
   const views = new Map(), wreckMaterials = new Map(), wreckBatches = new Map();
+  const reserves = [];
+  const createModel = record => record.variant === CHI_HA.id ? chiHaModel()
+    : record.type === 'tank' ? tankModel() : planeModel(record.team);
   const scratch = new Matrix4();
   const batchWreck = view => {
     view.wreckSlots = [];
@@ -75,6 +79,39 @@ export function createVehicleRenderer(scene) {
     view.model.traverse(object => { if (object.isInstancedMesh) object.dispose(); });
   };
   return {
+    async prepareReserves(formations, { yieldTask = yieldStartupTask } = {}) {
+      if (reserves.length) throw new Error('Vehicle reserves have already been prepared');
+      for (const formation of formations) {
+        if (!formation.reserve || formation.active === false || !['tank', 'plane'].includes(formation.type)) continue;
+        const count = formation.type === 'plane' ? formation.aircraftCount : 1;
+        if (!Number.isInteger(count) || count < 1) throw new RangeError('Invalid reserve vehicle count');
+        for (let index = 0; index < count; index++) {
+          await yieldTask();
+          const record = { type: formation.type, team: formation.team, variant: formation.variant ?? null };
+          const model = createModel(record);
+          model.visible = false; scene.add(model);
+          reserves.push({ ...record, model });
+        }
+      }
+    },
+    prepareBattleViews(camera) {
+      const point = camera.position.clone().add(camera.getWorldDirection(new Vector3()).multiplyScalar(20));
+      const restores = [];
+      for (const reserve of reserves) {
+        const model = reserve.model, position = model.position.clone(), visible = model.visible, culling = [];
+        model.position.copy(point); model.visible = true;
+        model.traverse(object => {
+          if (object.isMesh) { culling.push([object, object.frustumCulled]); object.frustumCulled = false; }
+        });
+        model.updateMatrixWorld(true);
+        restores.push(() => {
+          model.position.copy(position); model.visible = visible;
+          for (const [object, previous] of culling) object.frustumCulled = previous;
+          model.updateMatrixWorld(true);
+        });
+      }
+      return () => { for (const restore of restores) restore(); };
+    },
     update(vehicles, time = 0, cockpitVehicleId = null) {
       if (!Number.isFinite(time) || time < 0) throw new RangeError('Vehicle presentation time must be finite and non-negative');
       const records = [...vehicles], ids = new Set(records.map(vehicle => vehicle.id));
@@ -98,7 +135,9 @@ export function createVehicleRenderer(scene) {
           continue;
         }
         if (!views.has(vehicle.id)) {
-          const model = vehicle.variant === CHI_HA.id ? chiHaModel() : vehicle.type === 'tank' ? tankModel() : planeModel(vehicle.team);
+          const reserveIndex = reserves.findIndex(record => record.type === vehicle.type &&
+            record.team === vehicle.team && record.variant === vehicle.variant);
+          const model = reserveIndex < 0 ? createModel(vehicle) : reserves.splice(reserveIndex, 1)[0].model;
           model.traverse(object => { if (object.isMesh) object.userData.vehicleId = vehicle.id; });
           views.set(vehicle.id, { model, type: vehicle.type, variant: vehicle.variant, team: vehicle.team,
             initialHeading: vehicle.heading });
@@ -137,12 +176,15 @@ export function createVehicleRenderer(scene) {
     },
     clear() {
       for (const view of views.values()) remove(view);
+      for (const reserve of reserves) remove(reserve);
+      reserves.length = 0;
       views.clear();
       for (const material of wreckMaterials.values()) material.dispose();
       wreckMaterials.clear();
       for (const { mesh } of wreckBatches.values()) { scene.remove(mesh); mesh.dispose(); }
       wreckBatches.clear();
     },
+    get reserveCount() { return reserves.length; },
     get snapshot() { return { count: views.size, ids: [...views.keys()],
       wrecks: [...views.values()].filter(view => view.charred).length,
       wreckBatches: [...wreckBatches.values()].filter(batch => batch.mesh.count > 0).length }; },

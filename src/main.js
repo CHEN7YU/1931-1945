@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import './style.css';
 import { setLoadingProgress } from './loading-progress.js';
+import { yieldStartupTask } from './startup-work.js';
 import { soldierModel, weaponModel, setModelSurfaces } from './world.js';
 import { makeWorld } from './battlefield.js';
 import { campaignLayout } from './campaign-layout.js';
@@ -189,7 +190,7 @@ import { createAircraftControl, aircraftMouseLook, advancePlayerAircraft } from 
 import { NANJING_BOAT_CAPACITY, NANJING_CIVILIAN_RIVER_NORTH_BANK_Z, NANJING_DOCK, NANJING_DOCK_SHIFT, NANJING_MAP_BOUNDS, NANJING_DOCK_ASSAULT_SPAWNS, NANJING_GATE_CAPTURE_SECONDS, NANJING_CIVILIAN_FINAL_WAIT, NANJING_SPAWNS, activateNanjingDock, advanceNanjingCampaign, advanceNanjingGateCapture, boardCivilian, createNanjingCampaign,
   completeNanjingCrossing, createNanjingObjectives, departNanjingBoat, isNanjingSpawnAvailable, nanjingDockSpawnId,
   nanjingDefensePost, nanjingGateRegroupPost, nanjingMissionVoice, nanjingEvacuationVoice, nanjingWallExitWaypoint, overrunNanjingDock, recordNanjingSquadEvacuation, recordNanjingPlayerDeparture,
-  NANJING_OPENING_CIVILIAN_COUNT, nanjingOpeningAssaultReady, recordNanjingCivilianRiverCrossing, recordNanjingAISquadBoarding,
+  NANJING_OPENING_CIVILIAN_COUNT, nanjingOpeningAssaultReady, createNanjingOpeningDeployment, recordNanjingCivilianRiverCrossing, recordNanjingAISquadBoarding,
   nanjingAISquadsBoarded, nanjingAIBoardedCount, registerCivilianArrival,
   registerCivilianCasualties, returnNanjingBoat, nanjingCivilianEvacuationStatus, nanjingPlayerBoardingReady,
   recordNanjingCivilianCityEntry, nanjingDockApproachReached } from './nanjing-campaign.js';
@@ -199,7 +200,7 @@ import { NANJING_DOCK_BUFFER, nanjingDockBufferActive, nanjingDockInside, nanjin
   assignNanjingDockDefense, assignNanjingOuterEnemyPosts,
   nanjingEngineerThreatHeading } from './nanjing-dock-defense.js';
 import { civilianWaypointReached, civilianForwardWaypoint, reserveCivilianWaitingSlot, moveCivilianInCrowd,
-  civilianPaceMultiplier, civilianWaitingDrift, createCivilianCrowdPlanner, rejoinCivilianRoute,
+  civilianPaceMultiplier, civilianWaitingDrift, createCivilianCrowdPlanner, createCivilianPeerLookup, rejoinCivilianRoute,
   activateCivilianEvacuation, prepareOpeningCivilian, openingSourceHiddenByCover, civilianBoardingSpeed } from './civilian-crowd.js';
 import { updateCivilianAppearance } from './civilian-character.js';
 import { civilianRecoveryDue, installCivilianRecovery, stalledCivilianCandidates, endCivilianRecoveryWait, expireCivilianShoreWait, civilianWithdrawalCorpseReady } from './civilian-recovery.js';
@@ -781,6 +782,7 @@ function applyEmplacementDamage(point, amount, source) {
   if (point.team === 'friendly') toast(`${point.profile === 'bofors75' ? '炮兵' : '机枪'}阵地已被摧毁`);
 }
 const civilianCrowdPlanner = createCivilianCrowdPlanner();
+const civilianPeerLookup = createCivilianPeerLookup();
 const civilianNavigationLookup = nanjingCampaignMode ? obstacleLookup(world.civilianNavigationObstacles, .8) : null;
 const movementCollision = createMovementObstacles(groundCollision, entities.vehicles, vehicleCollider);
 const daylight = createDaylight(scene, sun, hemisphere, scene.fog);
@@ -927,6 +929,7 @@ let objectives = sihangCampaignMode ? sihangObjectives() : nanjingCampaignMode ?
 let encirclement = createEncirclement();
 let conquest = createConquest();
 let nanjingCampaign = nanjingCampaignMode ? createNanjingCampaign() : null;
+const nanjingOpeningDeployment = createNanjingOpeningDeployment();
 let sihangCampaign = sihangCampaignMode ? createSihangCampaign() : null;
 function sihangEnemyTargetAllowed(actor) { return sihangTargetRule(actor, sihangCampaign); }
 function sihangEnemyRayRange(origin, direction, range) { return sihangRayRule(origin, direction, range, sihangCampaign); }
@@ -2189,6 +2192,7 @@ function beginMatch(initialSpawnId = null) {
   objectives = sihangCampaignMode ? sihangObjectives() : nanjingCampaignMode ? createNanjingObjectives() : encirclementMode ? encirclementObjectives() : makeObjectives(battleLayout.objectives);
   encirclement = createEncirclement();
   nanjingCampaign = nanjingCampaignMode ? createNanjingCampaign() : null;
+  nanjingOpeningDeployment.reset();
   sihangCampaign = sihangCampaignMode ? createSihangCampaign() : null;
   conquest = createConquest();
   assaultAssignmentAt = 0;
@@ -2234,6 +2238,18 @@ async function prepareBattleRendering() {
     for (const force of [nraCharacter, ijaCharacter]) if (force) force.root.visible = true;
   };
   try {
+    if (nanjingCampaignMode) {
+      const weapons = new Set();
+      for (const formation of formations.filter(item => item.reserve && item.team === 'enemy' && item.type === 'infantry')) {
+        for (let index = 0; index < (formation.memberCount ?? BATTLE_RULES.infantryMembers); index++)
+          weapons.add(infantryEquipment('enemy', index, formation.type, formation).model);
+      }
+      for (const weapon of weapons) {
+        await yieldStartupTask();
+        soldierModel(false, 'near', weapon);
+      }
+      await vehicleRenderer.prepareReserves(formations);
+    }
     armorNavigate.prepare([...entities.vehicles.values()]);
     if (sihangCampaignMode) {
       const position = controlledSoldier(entities).position;
@@ -2248,6 +2264,7 @@ async function prepareBattleRendering() {
       prepareViews: () => {
         const restores = [nraCharacter, ijaCharacter].filter(Boolean)
           .map(force => force.prepareBattleViews(allForces, time, entities.control.soldierId));
+        restores.push(vehicleRenderer.prepareBattleViews(camera));
         restores.push(combatEffects.prepareBattleViews());
         return () => { for (const restore of restores) restore(); };
       },
@@ -2605,6 +2622,7 @@ export function showInitialSquadDeployment() {
     objectives = sihangCampaignMode ? sihangObjectives() : nanjingCampaignMode ? createNanjingObjectives()
       : encirclementMode ? encirclementObjectives() : makeObjectives(battleLayout.objectives);
     nanjingCampaign = nanjingCampaignMode ? createNanjingCampaign() : null;
+    nanjingOpeningDeployment.reset();
     sihangCampaign = sihangCampaignMode ? createSihangCampaign() : null;
     encirclement = createEncirclement(); conquest = createConquest();
     pendingSquad = pendingSpawn = null;
@@ -7869,13 +7887,17 @@ function updateNanjingMission(dt) {
   const stage = nanjingCampaign.stage;
   if (nanjingOpeningAssaultReady(nanjingCampaign, world.civilians)) {
     nanjingCampaign.openingAssaultReleased = true;
-    let blocked = 0;
-    for (const formation of formations.filter(item => item.team === 'enemy' && item.active !== false)) {
-      formation.reserve = false;
-      if (!spawnFormation(formation, true)) blocked++;
-    }
+    nanjingOpeningDeployment.release(formations);
     toast('日军从南岸向中华门推进。', 6);
-    if (blocked) toast(`${blocked} 个日军编队等待视野外的安全集结位置。`, 5);
+  }
+  if (stage === 'gate-defense' && !nanjingCampaign.outcome) {
+    const deployment = nanjingOpeningDeployment.update(time, formation => spawnFormation(formation, true));
+    if (deployment && !deployment.spawned && !nanjingCampaign.openingDeploymentBlockedReported) {
+      nanjingCampaign.openingDeploymentBlockedReported = true;
+      toast('日军编队等待视野外的安全集结位置。', 5);
+    }
+  } else {
+    nanjingOpeningDeployment.reset();
   }
   if (stage === 'gate-defense') {
     const gate = objectives.find(point => point.id === 'gate');
@@ -8190,6 +8212,7 @@ function updateNanjingCivilians(dt) {
   const leftBehind = expireCivilianShoreWait(nanjingCampaign, world.civilians, world.ferries, queue);
   if (leftBehind) toast('登船等待结束。岸上百姓无法再登船，已登船百姓继续过江。', 6);
   const peers = world.civilians.filter(other => other.visible && other.parent === scene && !other.userData.dead);
+  civilianPeerLookup.setPeers(peers);
   const visibleThreat = (from, enemy, vehicleId=null) => hasLine(
     new THREE.Vector3(from.x, from.y + 1.1, from.z), new THREE.Vector3(enemy.x, enemy.y + 1.2, enemy.z), 30,vehicleId);
   const concealed = (from, enemy) => !hasLine(
@@ -8239,6 +8262,7 @@ function updateNanjingCivilians(dt) {
           const onward = world.civilianNavigate(point, data.waitingSlot);
           if (!onward.length) continue;
           civilian.position.set(point.x, world.groundHeight(point.x, point.z), point.z);
+          civilianPeerLookup.update(civilian);
           recovery.relocations = (recovery.relocations ?? 0) + 1;
           path = onward;
           console.warn('Recovered obstructed civilian near its previous position', data.civilianId);
@@ -8248,7 +8272,7 @@ function updateNanjingCivilians(dt) {
       if (path?.length) {
         installCivilianRecovery(data, path, time);
         civilian.visible = true;
-        if (!peers.includes(civilian)) peers.push(civilian);
+        if (!peers.includes(civilian)) { peers.push(civilian); civilianPeerLookup.add(civilian); }
         if (recovery.attempts === 1) console.warn('Replanned stalled final civilian evacuation', data.civilianId);
       } else if (recovery.attempts === 1) console.warn('Final civilian recovery is waiting for a clear route', data.civilianId);
     }
@@ -8289,6 +8313,7 @@ function updateNanjingCivilians(dt) {
         world.groundHeight, world.civilianFlight.encounterAt !== null || world.civilianFlight.allReleasedAt !== null)) continue;
     }
     if (!activateCivilianEvacuation(civilian, time, peers)) continue;
+    if (!civilianPeerLookup.has(civilian) && peers.includes(civilian)) civilianPeerLookup.add(civilian);
     frightenCivilian(data, civilian.position, combatSounds, time);
     if (time < (data.startledUntil ?? 0)) {
       data.restPoseWeight = Math.max(0, data.restPoseWeight - dt * 3);
@@ -8387,7 +8412,9 @@ function updateNanjingCivilians(dt) {
           const moved = moveCivilianInCrowd(civilian, target, travel, peers,
             data.streetEvacuating ? data.streetLife.movementObstacles : movementObstacles(civilian.position.x, civilian.position.z),
             data.streetEvacuating ? data.streetLife.navigationObstacles : world.civilianNavigationObstacles,
-            threats.length ? (from, to) => civilianStepAvoidsThreats(from, to, threats) : null, civilianCrowdPlanner);
+            threats.length ? (from, to) => civilianStepAvoidsThreats(from, to, threats) : null, civilianCrowdPlanner,
+            true, civilianPeerLookup);
+          civilianPeerLookup.update(civilian);
           civilian.position.y = world.groundHeight(civilian.position.x, civilian.position.z);
           recordNanjingCivilianRiverCrossing(nanjingCampaign, civilian);
           recordNanjingCivilianCityEntry(nanjingCampaign, civilian);
@@ -8423,7 +8450,8 @@ function updateNanjingCivilians(dt) {
           const after = Math.hypot(to.x - anchor.x, to.z - anchor.z);
           return (after <= .2 || after < before) &&
             !circleBlocked(to.x, to.z, .45, movementObstacles(to.x, to.z));
-        }, null, false);
+        }, null, false, civilianPeerLookup);
+      civilianPeerLookup.update(civilian);
       civilian.position.y = world.groundHeight(civilian.position.x, civilian.position.z);
       advanceCivilianMotion(civilian, { dt, now: time, moved,
         dx: civilian.position.x - beforeX, dz: civilian.position.z - beforeZ, mode: 'waiting' });
@@ -8518,9 +8546,11 @@ function updateNanjingCivilians(dt) {
             const peers = world.civilians.filter(other => other.visible && other.parent === scene &&
               !other.userData.dead);
             moveCivilianInCrowd(civilian, target, travel, peers,
-              movementObstacles(civilian.position.x, civilian.position.z), world.civilianNavigationObstacles, null, civilianCrowdPlanner);
+              movementObstacles(civilian.position.x, civilian.position.z), world.civilianNavigationObstacles,
+              null, civilianCrowdPlanner, true, civilianPeerLookup);
             civilian.position.y = world.groundHeight(civilian.position.x, civilian.position.z);
           } else civilian.position.addScaledVector(delta, travel / distance);
+          civilianPeerLookup.update(civilian);
           const moved = civilian.position.distanceTo(before);
           civilian.rotation.y = Math.atan2(-delta.x, -delta.z);
           const phaseBefore = civilian.userData.walkPhase;
@@ -9612,6 +9642,7 @@ function tickFrame(now) {
   if (state === 'menu') menuCamera(now);
   if (activeFrame) {
     aiDecisions.beginFrame();
+    nanjingOpeningDeployment.beginFrame();
     for (let dt; activeStates.has(state) && stepWorkBudget.canTakeStep(performance.now()) &&
       (dt = simulationClock.takeStep()) > 0;) {
       const stepStarted = performance.now();

@@ -4,6 +4,34 @@ import { NANJING_COURTYARDS, NANJING_SOLDIER_CAVE,
 export const NANJING_STAGE_SECONDS = 3 * 60;
 export const NANJING_OPENING_CIVILIAN_COUNT = 60;
 
+export function createNanjingOpeningDeployment() {
+  let pending = [], attempted = false;
+  return {
+    release(formations) {
+      if (pending.length) throw new Error('Nanjing opening deployment is already pending');
+      pending = formations.filter(formation => formation.team === 'enemy' &&
+        formation.active !== false && formation.respawnEnabled !== false && formation.generation === 0);
+    },
+    beginFrame() { attempted = false; },
+    update(now, spawn) {
+      if (!Number.isFinite(now) || now < 0 || typeof spawn !== 'function')
+        throw new TypeError('Opening deployment requires simulation time and a spawn operation');
+      if (attempted || !pending.length) return null;
+      pending = pending.filter(formation => formation.active !== false && formation.respawnEnabled !== false &&
+        formation.generation === 0);
+      const index = pending.findIndex(formation => now >= (formation.spawnRetryAt ?? 0));
+      if (index < 0) return null;
+      attempted = true;
+      const formation = pending[index], spawned = spawn(formation);
+      if (typeof spawned !== 'boolean') throw new TypeError('Opening spawn must report whether the formation arrived');
+      if (spawned) { formation.reserve = false; pending.splice(index, 1); }
+      return { formation, spawned };
+    },
+    reset() { pending = []; attempted = false; },
+    get snapshot() { return { pending: pending.map(formation => formation.id) }; },
+  };
+}
+
 export function nanjingGateRegroupPost(index) {
   if (!Number.isInteger(index) || index < 0) throw new RangeError('Invalid gate regroup slot');
   return { x: -16 + index % 11 * 3.2, y: 0, z: 23 + Math.floor(index / 11) * 1.15 };
@@ -208,6 +236,7 @@ export function createNanjingCampaign() {
     civiliansEnteredCity: 0,
     civiliansCrossedRiver: 0,
     openingAssaultReleased: false,
+    openingDeploymentBlockedReported: false,
     civiliansUnrescued: 0,
     civilianEnRouteCasualties: 0,
     civiliansWaiting: 0,

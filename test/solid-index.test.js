@@ -188,3 +188,51 @@ test('spatial obstacle lookup preserves capsule results and refreshes mutated ob
     obstacles[0].minX = -2; obstacles[0].maxX = 2;
   }
 });
+test('spatial obstacle refresh keeps untouched buckets stable and matches a full ordered rebuild', () => {
+  const obstacles = Array.from({ length: 48 }, (_, index) => ({
+    id: `wall-${index}`, minX: index * 3, maxX: index * 3 + 1,
+    minZ: index % 2 ? -2 : 2, maxZ: index % 2 ? -1 : 3,
+  }));
+  const door = { id: 'door', minX: 9, maxX: 10, minZ: -1, maxZ: 1 };
+  obstacles.push(door);
+  const index = obstacleLookup(obstacles, .46, 4);
+  const untouched = index.at(120, 2);
+  assert.ok(untouched.length, 'the preserved bucket contains an obstacle');
+  const before = index.at(8, 0).map(obstacle => obstacle.id);
+  door.minX = 25; door.maxX = 26;
+  obstacles.splice(obstacles.indexOf(door), 1);
+  const added = { id: 'new-door', minX: 7, maxX: 8, minZ: -1, maxZ: 1 };
+  obstacles.splice(4, 0, added);
+  index.rebuild();
+  assert.equal(index.at(120, 2), untouched, 'unchanged spatial buckets are not discarded');
+  assert.notDeepEqual(index.at(8, 0).map(obstacle => obstacle.id), before);
+  const full = obstacleLookup(obstacles, .46, 4);
+  for (let x = -4; x <= 156; x += 2) for (let z = -8; z <= 8; z += 2)
+    assert.deepEqual(index.at(x, z).map(obstacle => obstacle.id), full.at(x, z).map(obstacle => obstacle.id),
+      `incremental candidate order at ${x},${z}`);
+  obstacles.reverse();
+  index.rebuild();
+  const reordered = obstacleLookup(obstacles, .46, 4);
+  assert.deepEqual(index.at(8, 0).map(obstacle => obstacle.id), reordered.at(8, 0).map(obstacle => obstacle.id),
+    'arbitrary source reordering falls back to the full ordered rebuild');
+});
+test('spatial obstacle refresh retains the original order and multiplicity of repeated references', () => {
+  const a = { id: 'a', minX: 0, maxX: 1, minZ: 0, maxZ: 1 };
+  const b = { id: 'b', minX: 0, maxX: 1, minZ: 0, maxZ: 1 };
+  const obstacles = [a, b, a];
+  const index = obstacleLookup(obstacles, 0, 4);
+  const assertSourceOrder = () => assert.deepEqual(index.at(.5, .5), obstacles);
+  assertSourceOrder();
+  index.rebuild();
+  assertSourceOrder();
+  b.minX = 8; b.maxX = 9;
+  index.rebuild();
+  assert.deepEqual(index.at(.5, .5), [a, a]);
+  assert.deepEqual(index.at(8.5, .5), [b]);
+  obstacles.splice(2, 1);
+  index.rebuild();
+  assert.deepEqual(index.at(.5, .5), [a]);
+  b.minX = 0; b.maxX = 1;
+  index.rebuild();
+  assertSourceOrder();
+});

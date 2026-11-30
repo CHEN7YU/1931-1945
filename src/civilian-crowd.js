@@ -17,6 +17,8 @@ const variation = (index, salt) => {
   return ((value ^ value >>> 16) >>> 0) / 4294967296;
 };
 const CROWD_TURNS = Object.freeze([0, .6, -.6, 1.2, -1.2, 1.8, -1.8, 2.4, -2.4, Math.PI]);
+const CROWD_PEER_CELL_SIZE = 2.6;
+const CROWD_PEER_SEARCH_RADIUS = 2.6;
 const openingStarts = [];
 for (let candidate = 0; openingStarts.length < NANJING_OPENING_CIVILIAN_COUNT; candidate++) {
   const point = { x: -24 + (variation(candidate, 19) - .5) * 4.4,
@@ -42,6 +44,91 @@ export function civilianPaceMultiplier(index, now) {
     throw new RangeError('Invalid civilian pace');
   return (.82 + variation(index, 211) * .36) *
     (1 + Math.sin(now * (.27 + variation(index, 307) * .17) + variation(index, 401) * Math.PI * 2) * .06);
+}
+
+export function createCivilianPeerLookup() {
+  const cells = new Map(), positions = new Map(), order = new Map(), byId = new Map(), seen = new Set(), result = [];
+  let nextOrder = 0;
+  const coordinates = (x, z) => ({ x: Math.floor(x / CROWD_PEER_CELL_SIZE),
+    z: Math.floor(z / CROWD_PEER_CELL_SIZE) });
+  const rowAt = (z, create = false) => {
+    let row = cells.get(z);
+    if (!row && create) { row = new Map(); cells.set(z, row); }
+    return row;
+  };
+  const insert = (civilian, cell) => {
+    const row = rowAt(cell.z, true);
+    let bucket = row.get(cell.x);
+    if (!bucket) { bucket = []; row.set(cell.x, bucket); }
+    bucket.push(civilian);
+    positions.set(civilian, cell);
+    byId.set(civilian.userData.civilianId, civilian);
+  };
+  const remove = (civilian, cell) => {
+    const row = rowAt(cell.z), bucket = row?.get(cell.x);
+    const index = bucket?.indexOf(civilian) ?? -1;
+    if (index >= 0) bucket.splice(index, 1);
+    if (bucket && !bucket.length) row.delete(cell.x);
+    if (row && !row.size) cells.delete(cell.z);
+  };
+  const add = civilian => {
+    const existing = positions.get(civilian);
+    if (existing) { update(civilian); return false; }
+    order.set(civilian, nextOrder++);
+    insert(civilian, coordinates(civilian.position.x, civilian.position.z));
+    return true;
+  };
+  const update = civilian => {
+    const current = positions.get(civilian);
+    if (!current) return add(civilian);
+    const next = coordinates(civilian.position.x, civilian.position.z);
+    if (current.x !== next.x || current.z !== next.z) {
+      remove(civilian, current);
+      insert(civilian, next);
+    }
+    return false;
+  };
+  return {
+    setPeers(peers) {
+      seen.clear();
+      peers.forEach((civilian, index) => {
+        seen.add(civilian);
+        const current = positions.get(civilian);
+        order.set(civilian, index);
+        nextOrder = Math.max(nextOrder, index + 1);
+        if (current) update(civilian);
+        else insert(civilian, coordinates(civilian.position.x, civilian.position.z));
+      });
+      for (const [civilian, cell] of positions) if (!seen.has(civilian)) {
+        remove(civilian, cell);
+        positions.delete(civilian);
+        order.delete(civilian);
+        if (byId.get(civilian.userData.civilianId) === civilian) byId.delete(civilian.userData.civilianId);
+      }
+      nextOrder = peers.length;
+    },
+    add,
+    update,
+    has: civilian => positions.has(civilian),
+    getById: id => byId.get(id) ?? null,
+    near(x, z, radius = CROWD_PEER_SEARCH_RADIUS) {
+      result.length = 0;
+      const minX = Math.floor((x - radius) / CROWD_PEER_CELL_SIZE);
+      const maxX = Math.floor((x + radius) / CROWD_PEER_CELL_SIZE);
+      const minZ = Math.floor((z - radius) / CROWD_PEER_CELL_SIZE);
+      const maxZ = Math.floor((z + radius) / CROWD_PEER_CELL_SIZE);
+      for (let iz = minZ; iz <= maxZ; iz++) {
+        const row = cells.get(iz);
+        if (!row) continue;
+        for (let ix = minX; ix <= maxX; ix++) {
+          const bucket = row.get(ix);
+          if (bucket) result.push(...bucket);
+        }
+      }
+      result.sort((a, b) => order.get(a) - order.get(b));
+      return result;
+    },
+  };
 }
 
 export function releaseNanjingCivilianWave(civilians, now) {
@@ -379,7 +466,7 @@ function* dockDetour(position, target, peers, civilian, obstacles, spacing, plan
   return null;
 }
 
-function civilianYieldTarget(civilian, peers, obstacles, spacing) {
+function civilianYieldTarget(civilian, peers, obstacles, spacing, findPeer = null) {
   const { position, userData: data } = civilian, direction = data.crowdDirection;
   const relative = other => {
     const dx = other.position.x - position.x, dz = other.position.z - position.z;
@@ -387,7 +474,8 @@ function civilianYieldTarget(civilian, peers, obstacles, spacing) {
   };
   const moving = other => !other.userData.arrived && !other.userData.dead &&
     (!Array.isArray(other.userData.route) || other.userData.waypoint < other.userData.route.length);
-  let leader = data.crowdYieldTo == null ? null : peers.find(other => other.userData.civilianId === data.crowdYieldTo);
+  let leader = data.crowdYieldTo == null ? null : findPeer?.(data.crowdYieldTo) ??
+    peers.find(other => other.userData.civilianId === data.crowdYieldTo);
   const finishedYield = data.crowdYieldPoint &&
     Math.hypot(position.x - data.crowdYieldPoint.x, position.z - data.crowdYieldPoint.z) < .1;
   if (leader && (!moving(leader) || relative(leader).ahead < -.85 ||
@@ -416,7 +504,7 @@ function civilianYieldTarget(civilian, peers, obstacles, spacing) {
     }
     if (leader) {
       data.crowdYieldTo = leader.userData.crowdYieldTo ?? leader.userData.civilianId;
-      leader = peers.find(other => other.userData.civilianId === data.crowdYieldTo);
+      leader = findPeer?.(data.crowdYieldTo) ?? peers.find(other => other.userData.civilianId === data.crowdYieldTo);
     }
   }
   if (!leader) return null;
@@ -433,7 +521,7 @@ function civilianYieldTarget(civilian, peers, obstacles, spacing) {
 }
 
 export function moveCivilianInCrowd(civilian, target, distance, peers, obstacles, navigationObstacles = obstacles,
-  canStep = null, planner = null, allowYield = true) {
+  canStep = null, planner = null, allowYield = true, peerLookup = null) {
   if (!Number.isFinite(distance) || distance < 0) throw new RangeError('Invalid civilian movement distance');
   const position = civilian.position, radius = .36, data = civilian.userData;
   if (!allowYield) { data.crowdYieldTo = null; data.crowdYieldPoint = null; }
@@ -476,7 +564,9 @@ export function moveCivilianInCrowd(civilian, target, distance, peers, obstacles
   for (let step = 0; step < steps; step++) {
     while (data.crowdPath?.length &&
       Math.hypot(data.crowdPath[0].x - position.x, data.crowdPath[0].z - position.z) < .1) data.crowdPath.shift();
-    const yieldTarget = allowYield && data.crowdDirection ? civilianYieldTarget(civilian, peers, obstacles, spacing) : null;
+    const nearbyPeers = peerLookup ? peerLookup.near(position.x, position.z) : peers;
+    const yieldTarget = allowYield && data.crowdDirection
+      ? civilianYieldTarget(civilian, nearbyPeers, obstacles, spacing, peerLookup?.getById) : null;
     const waypoint = yieldTarget ?? data.crowdPath?.[0] ?? target;
     const dx = waypoint.x - position.x, dz = waypoint.z - position.z, remaining = Math.hypot(dx, dz);
     if (remaining < .01) break;
@@ -488,7 +578,7 @@ export function moveCivilianInCrowd(civilian, target, distance, peers, obstacles
       const point = { x: position.x + Math.cos(heading + angle) * stride,
         z: position.z + Math.sin(heading + angle) * stride };
       if ((!canStep || canStep(position, point)) && !circleBlocked(point.x, point.z, radius, obstacles, 0) &&
-        peers.every(other => {
+        nearbyPeers.every(other => {
           if (other === civilian) return true;
           const previous = Math.hypot(position.x - other.position.x, position.z - other.position.z);
           const required = Math.min(spacing, previous);

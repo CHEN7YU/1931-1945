@@ -8,7 +8,7 @@ import {
   isNanjingSpawnAvailable, nanjingDockSpawnId, nanjingMissionVoice, nanjingEvacuationVoice, registerCivilianArrival, registerCivilianCasualties, returnNanjingBoat, nanjingWallExitWaypoint,
   nanjingCivilianEvacuationStatus, nanjingPlayerBoardingReady, recordNanjingCivilianCityEntry,
   NANJING_CIVILIAN_RIVER_NORTH_BANK_Z, NANJING_OPENING_CIVILIAN_COUNT, nanjingOpeningAssaultReady,
-  recordNanjingCivilianRiverCrossing, nanjingDockApproachReached,
+  recordNanjingCivilianRiverCrossing, nanjingDockApproachReached, createNanjingOpeningDeployment,
 } from '../src/nanjing-campaign.js';
 import { NANJING_COURTYARDS, NANJING_GATE_NORTH_EDGE, NANJING_GATE_POSITIONS, NANJING_GATE_TUNNEL, NANJING_WALL_RAMPS, NANJING_WALL_WALK } from '../src/nanjing-layout.js';
 import { BATTLE_AREA } from '../src/battle-boundary.js';
@@ -77,6 +77,68 @@ test('opening Japanese infantry, armor and aircraft stage south of the river', (
   assert.ok(southern.every(spawn => spawn.z > NANJING_CIVILIAN_RIVER_NORTH_BANK_Z));
   assert.ok(southern.filter(spawn => spawn.kind !== 'air').every(spawn => spawn.z <= BATTLE_AREA.maxZ),
     'ground attackers stay inside the playable battle boundary');
+});
+
+test('opening deployment admits one whole formation per render frame, not per catch-up step', () => {
+  const queue = createNanjingOpeningDeployment();
+  const formations = Array.from({ length: 10 }, (_, index) => ({
+    id: `enemy-${index}`, team: 'enemy', generation: 0, reserve: true, members: [],
+  }));
+  queue.release([...formations, { id: 'friendly', team: 'friendly', generation: 0 }]);
+  const spawned = [];
+  const spawn = formation => { spawned.push(formation.id); formation.generation++; return true; };
+  for (let frame = 0; frame < 10; frame++) {
+    queue.beginFrame();
+    for (let step = 0; step < 5; step++) queue.update(50 + frame / 60 + step / 1000, spawn);
+    assert.equal(spawned.length, frame + 1);
+  }
+  assert.deepEqual(spawned, formations.map(formation => formation.id));
+  assert.ok(formations.every(formation => !formation.reserve));
+  assert.deepEqual(queue.snapshot.pending, []);
+  queue.reset();
+  queue.beginFrame();
+  assert.equal(queue.update(60, spawn), null, 'restart does not replay the previous opening');
+});
+
+test('a blocked opening formation retains its reserve and retries without starving later formations', () => {
+  const queue = createNanjingOpeningDeployment();
+  const blocked = { id: 'blocked', team: 'enemy', generation: 0, reserve: true };
+  const next = { id: 'next', team: 'enemy', generation: 0, reserve: true };
+  queue.release([blocked, next]);
+  const attempts = [];
+  const spawn = formation => {
+    attempts.push(formation.id);
+    if (formation === blocked && attempts.length === 1) { formation.spawnRetryAt = 52; return false; }
+    formation.generation++; return true;
+  };
+  queue.beginFrame(); queue.update(50, spawn);
+  assert.equal(blocked.reserve, true, 'ordinary population respawn must not steal this pending job');
+  assert.equal(queue.update(51, spawn), null);
+  queue.beginFrame(); queue.update(51, spawn);
+  assert.deepEqual(attempts, ['blocked', 'next']);
+  queue.beginFrame();
+  assert.equal(queue.update(51.9, spawn), null);
+  queue.update(52, spawn);
+  assert.deepEqual(attempts, ['blocked', 'next', 'blocked']);
+  assert.equal(blocked.reserve, false);
+  assert.deepEqual(queue.snapshot.pending, []);
+  blocked.generation = 0; blocked.reserve = true;
+  queue.release([blocked]); blocked.active = false;
+  queue.beginFrame();
+  assert.equal(queue.update(60, spawn), null);
+});
+
+test('opening deployment propagates spawn errors without retrying again in the same frame', () => {
+  const queue = createNanjingOpeningDeployment();
+  const formation = { id: 'enemy', team: 'enemy', generation: 0, reserve: true };
+  queue.release([formation]);
+  queue.beginFrame();
+  assert.throws(() => queue.update(50, () => { throw new Error('placement failed'); }), /placement failed/);
+  assert.equal(formation.reserve, true);
+  assert.equal(queue.update(50, () => assert.fail('same-frame retry')), null);
+  queue.beginFrame();
+  assert.equal(queue.update(50.05, item => { item.generation++; return true; }).spawned, true);
+  assert.equal(formation.reserve, false);
 });
 
 test('final evacuation status distinguishes civilians still on the road, waiting, aboard and actually across', () => {

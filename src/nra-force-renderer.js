@@ -708,6 +708,7 @@ function* createNraForceRendererWork(scene, camera, template, capacity, { team, 
   };
   let summary = { assigned: 0, near: 0, far: 0, coarse: 0, hidden: 0, culled: 0, batches: 0 };
   let focused = null, members = [];
+  let warmupActors = null;
   function slotFor(actor, budget) {
     let slot = slots.find(slot => slot.actorId === actor.id);
     if (slot) return slot;
@@ -780,12 +781,22 @@ function* createNraForceRendererWork(scene, camera, template, capacity, { team, 
     prepareBattleViews(actors = [], now = 0, controlledId = null) {
       const seen = new Set(), changed = [];
       const restoreViews = [];
+      const point = camera.position.clone().add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(5));
+      warmupActors ??= [0, 2].map(index => {
+        const actor = { id: `warmup-${team}-${index}`, team, unitId: 'warmup', index,
+          formation: { memberCount: 11 }, heading: 0, position: new THREE.Vector3(),
+          walkPhase: 0, health: 100, deathTime: 0, vehicleId: null, groundType: 'infantry',
+          locomotion: { speed: 0 }, rifle: createRifleState() };
+        actor.nativeMotion = createNraMotion(profile, actor);
+        return actor;
+      });
+      for (const actor of warmupActors) actor.position.copy(point).y -= 1.5;
       const candidatesForSkinning = [
         actors.find(actor => actor.id !== controlledId && actor.team === team && actor.nativeMotion &&
-          !actor.vehicleId && !isNativeOfficer(actor)),
+          !actor.vehicleId && !isNativeOfficer(actor)) ?? warmupActors[0],
         actors.find(actor => actor.id !== controlledId && actor.team === team && actor.nativeMotion &&
-          !actor.vehicleId && isNativeOfficer(actor)),
-      ].filter(Boolean);
+          !actor.vehicleId && isNativeOfficer(actor)) ?? warmupActors[1],
+      ];
       for (let i = 0; i < Math.min(slots.length, candidatesForSkinning.length); i++) {
         const view = slots[i].view, previous = actors.find(actor => actor.id === view.actorId);
         const culling = [];
@@ -798,13 +809,14 @@ function* createNraForceRendererWork(scene, camera, template, capacity, { team, 
           if (previous) view.update(previous, now, controlledId);
         });
       }
-      const point = camera.position.clone().add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(5));
       const transform = new THREE.Matrix4().makeTranslation(point.x, point.y - 1.5, point.z);
-      const candidates = banks.flatMap(bank => [...bank.parts, ...bank.coarseParts, ...bank.attachments.map(item => item.mesh)]);
+      const candidates = banks.flatMap(bank => [...bank.parts,
+        ...(bank.actionControl || bank.supportSamples ? [] : bank.coarseParts),
+        ...bank.attachments.map(item => item.mesh)]);
       candidates.push(...[...weaponGroups.values()].flatMap(group => group.parts));
       for (const mesh of candidates) {
-        const key = `${mesh.material.uuid}:${Object.keys(mesh.geometry.attributes).sort()}:` +
-          `${mesh.geometry.morphAttributes.position?.length ?? 0}`;
+        // Matching shaders can still own different lazily uploaded morph textures.
+        const key = `${mesh.material.uuid}:${mesh.geometry.uuid}`;
         if (seen.has(key)) continue;
         seen.add(key);
         const previous = new THREE.Matrix4(); mesh.getMatrixAt(0, previous);
