@@ -29,13 +29,24 @@ try {
         showOverlay('dead');deploy('infantry','china-base');
         if(state!=='playing')throw Error('The wiped tank crew could not redeploy as infantry');
         const rifleman=controlledSoldier(entities),rifleSource=captureAttackSource(entities,rifleman,rifleman.rifle);
-        for(const actor of enemies.filter(actor=>actor.health>0&&!actor.vehicleId).slice(0,20))
+        const rifleTargets=enemies.filter(actor=>actor.health>0&&!actor.vehicleId).slice(0,20);
+        for(const actor of rifleTargets.slice(0,19))
           hurt(actor,10000,rifleSource,'rifle','torso');
         setGameState('pause');$('scoreboard').hidden=false;updateHUD();renderSquadScores();
+        const scoreSection=$('squad-score-table').firstElementChild;
+        renderSquadScores();const cached=scoreSection===$('squad-score-table').firstElementChild;
+        $('scoreboard').hidden=true;setGameState('playing');
+        hurt(rifleTargets[19],10000,rifleSource,'rifle','torso');setGameState('pause');renderSquadScores();
+        const hiddenRetained=scoreSection===$('squad-score-table').firstElementChild;
+        $('scoreboard').hidden=false;renderSquadScores();
+        const refreshed=scoreSection!==$('squad-score-table').firstElementChild;
         const scores=battleStats.snapshot,casualties=battleStats.casualtySummary;
         const scoreText=$('squad-score-table').textContent;
         showOverlay('victory');
-        return{scores,casualties,scoreText,resultText:$('battle-results').textContent,
+        const endingAt=performance.now()+(Math.max(8,(endingNarration.victory?.duration??0)+.3)+1)*1000;
+        battleEnding.update(endingAt);battleEnding.update(endingAt+6000);
+        if(!battleEnding.finish())throw Error('Could not open contribution results');
+        return{scores,casualties,scoreText,cached,hiddenRetained,refreshed,resultText:$('battle-results').textContent,
           resultVisible:!$('battle-results').hidden,rows:$('result-casualties').querySelectorAll('tbody tr').length,
           roles:[...$('members').querySelectorAll('[data-role-icon]')].map(icon=>icon.dataset.roleIcon),
           mission:$('minimap-mission').textContent};
@@ -43,9 +54,9 @@ try {
   });
   await page.goto(process.env.GAME_URL ?? 'http://127.0.0.1:5203');
   await page.locator('#confirm-campaign').click();
-  await continueIdentitySelection(page);
   await page.locator('#player-nickname').fill('战况测试员');
   await page.locator('input[name="player-unit"][value="31"]').check();
+  await continueIdentitySelection(page);
   await page.locator('#redeploy-choices [data-type="tank"]').click();
   await page.locator('#confirm-deploy').click();
   await page.waitForFunction(() => window.__battle?.state === 'playing' && window.playerHudStatsReview,
@@ -54,6 +65,7 @@ try {
   const players = result.scores.filter(row => row.player);
   assert.equal(players.length, 1); assert.equal(players[0].name, '战况测试员'); assert.equal(players[0].total, 30);
   assert.equal(players[0].kills.tank, 10); assert.equal(players[0].kills.rifle, 20);
+  assert.ok(result.cached && result.hiddenRetained && result.refreshed);
   assert.ok(result.casualties.find(row => row.team === 'friendly').killed >= 3);
   assert.ok(result.casualties.find(row => row.team === 'enemy').killed >= 30);
   assert.ok(result.resultVisible); assert.equal(result.rows, 2);

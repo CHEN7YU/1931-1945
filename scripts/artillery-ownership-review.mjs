@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { chromium } from 'playwright';
 import { deployFromMenu } from './game-entry.mjs';
+import { openReviewBrowser } from './lib/review-browser.mjs';
 
-const directory = process.env.ARTIFACT_DIR;
-if (!directory) throw new Error('ARTIFACT_DIR is required');
-await mkdir(directory, { recursive: true });
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const { directory, browser } = await openReviewBrowser();
 const results = [], errors = [];
 try {
   for (const campaign of ['taierzhuang', 'nanjing', 'sihang']) {

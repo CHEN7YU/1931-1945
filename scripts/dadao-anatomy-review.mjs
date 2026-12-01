@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { chromium } from 'playwright';
+import { openReviewBrowser } from './lib/review-browser.mjs';
 
-const directory = process.env.ARTIFACT_DIR;
-if (!directory) throw new Error('ARTIFACT_DIR is required');
-await mkdir(directory, { recursive: true });
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const { directory, browser } = await openReviewBrowser();
 try {
   const page = await browser.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));

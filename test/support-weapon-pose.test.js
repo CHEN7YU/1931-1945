@@ -14,6 +14,7 @@ import { createEmplacement, emplacementLook, emplacementPose, emplacementObstacl
 import { circleBlocked } from '../src/core.js';
 import { createNraGrenadeHand } from '../src/nra-hand.js';
 import { createSupportViewHands } from '../src/support-view-hands.js';
+import { createIjaNativeRig, parseIjaNativeGlbJson } from '../scripts/fixtures/ija-native-rig.mjs';
 
 function rig(team) {
   const root = new THREE.Group(), normalized = new THREE.Group();
@@ -30,19 +31,9 @@ function rig(team) {
     normalized.rotation.y = Math.PI; avatar.position.y -= bounds.min.y; normalized.add(avatar);
   } else {
     const data = readFileSync(new URL('../public/assets/game/ija-1938/character.glb', import.meta.url));
-    const gltf = JSON.parse(data.subarray(20, 20 + data.readUInt32LE(12)).toString());
-    const joints = new Set(gltf.skins[0].joints); bones = new Map();
-    const nodes = gltf.nodes.map((node, index) => {
-      const object = joints.has(index) ? new THREE.Bone() : new THREE.Group(); object.name = node.name;
-      if (node.translation) object.position.fromArray(node.translation);
-      if (node.rotation) object.quaternion.fromArray(node.rotation);
-      if (node.scale) object.scale.fromArray(node.scale);
-      if (node.matrix) new THREE.Matrix4().fromArray(node.matrix).decompose(object.position, object.quaternion, object.scale);
-      if (joints.has(index)) bones.set(node.name, object);
-      return object;
-    });
-    gltf.nodes.forEach((node, index) => node.children?.forEach(child => nodes[index].add(nodes[child])));
-    for (const index of gltf.scenes[gltf.scene ?? 0].nodes) normalized.add(nodes[index]);
+    const gltf = parseIjaNativeGlbJson(data);
+    const rig = createIjaNativeRig(gltf); bones = rig.bones;
+    for (const node of rig.roots) normalized.add(node);
     normalized.rotation.y = Math.PI;
   }
   root.updateMatrixWorld(true); assert.equal(bones.size, 65);

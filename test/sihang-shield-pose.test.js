@@ -15,24 +15,14 @@ import { createCasualtyPose, createCasualtyState } from '../src/casualties.js';
 import { loadIjaCharacter } from '../src/ija-character.js';
 import { RIFLE_HAND_SAMPLES } from '../src/rifle-hand-action.js';
 import { SIHANG_SHIELD_CARRY } from '../src/sihang-shield-pose.js';
+import { createIjaNativeRig, parseIjaNativeGlbJson } from '../scripts/fixtures/ija-native-rig.mjs';
 
 async function nativeRig() {
   const binary = await readFile(new URL('../public/assets/game/ija-1938/character.glb', import.meta.url));
-  const gltf = JSON.parse(binary.subarray(20, 20 + binary.readUInt32LE(12)).toString());
-  const joints = new Set(gltf.skins[0].joints), bones = new Map();
-  const nodes = gltf.nodes.map((node, index) => {
-    const object = joints.has(index) ? new THREE.Bone() : new THREE.Group();
-    object.name = node.name;
-    if (node.translation) object.position.fromArray(node.translation);
-    if (node.rotation) object.quaternion.fromArray(node.rotation);
-    if (node.scale) object.scale.fromArray(node.scale);
-    if (node.matrix) new THREE.Matrix4().fromArray(node.matrix).decompose(object.position, object.quaternion, object.scale);
-    if (joints.has(index)) bones.set(node.name, object);
-    return object;
-  });
-  gltf.nodes.forEach((node, index) => node.children?.forEach(child => nodes[index].add(nodes[child])));
+  const gltf = parseIjaNativeGlbJson(binary);
+  const { bones, roots } = createIjaNativeRig(gltf);
   const avatar = new THREE.Group(), root = new THREE.Group();
-  for (const index of gltf.scenes[gltf.scene ?? 0].nodes) avatar.add(nodes[index]);
+  for (const node of roots) avatar.add(node);
   avatar.rotation.y = Math.PI; root.add(avatar); root.updateMatrixWorld(true);
   assert.equal(bones.size, 65);
   return { root, bones };
@@ -128,7 +118,7 @@ test('heavy shield overrides both arms without moving the stowed gun and leaves 
 async function loadNativeTemplate() {
   const binary = await readFile(new URL('../public/assets/game/ija-1938/character.glb', import.meta.url));
   const source = await readFile(new URL('../public/assets/game/ija-1938/source.json', import.meta.url), 'utf8');
-  const gltf = JSON.parse(binary.subarray(20, 20 + binary.readUInt32LE(12)).toString());
+  const gltf = parseIjaNativeGlbJson(binary);
   // Keep the production skin, 65-bone hierarchy and clips; headless Node does not decode clothing textures.
   const mappedMaterials = new Set(gltf.materials.flatMap((material, index) => material.pbrMetallicRoughness?.baseColorTexture ? [index] : []));
   gltf.materials = gltf.materials.map(({ name }) => ({ name }));

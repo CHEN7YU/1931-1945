@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { parseIjaNativeGlbJson } from '../scripts/fixtures/ija-native-rig.mjs';
 
 const directory = new URL('../public/assets/game/ija-1938/', import.meta.url);
 
@@ -16,7 +17,7 @@ test('production Japanese character has verified provenance, normalized skinning
   assert.equal(binary.readUInt32LE(8), binary.length);
   const jsonLength = binary.readUInt32LE(12);
   assert.equal(binary.readUInt32LE(16), 0x4e4f534a);
-  const gltf = JSON.parse(binary.subarray(20, 20 + jsonLength).toString('utf8'));
+  const gltf = parseIjaNativeGlbJson(binary);
   const binStart = 20 + jsonLength;
   assert.equal(binary.readUInt32LE(binStart + 4), 0x004e4942);
   const payload = binary.subarray(binStart + 8);
