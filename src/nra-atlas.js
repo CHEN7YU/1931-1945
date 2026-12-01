@@ -130,17 +130,32 @@ export function* mergeNraPoseWork(parts, atlas, { weld = true } = {}) {
     if (!(attribute.array instanceof Float32Array)) throw new TypeError(`Unexpected distant pose attribute: ${name}`);
     return { name, attribute, bits: new Uint32Array(attribute.array.buffer, attribute.array.byteOffset, attribute.array.length) };
   });
-  const count = merged.attributes.position.count, indices = new Uint32Array(count), vertices = [], lookup = new Map();
+  const count = merged.attributes.position.count, indices = new Uint32Array(count), vertices = [];
+  const buckets = new Map(), next = new Uint32Array(count);
   for (let vertex = 0; vertex < count; vertex++) {
-    let key = '';
+    let hash = 2166136261;
     for (const { attribute, bits } of attributes) {
-      for (let component = 0; component < attribute.itemSize; component++) key += `${bits[vertex * attribute.itemSize + component]},`;
+      for (let component = 0; component < attribute.itemSize; component++)
+        hash = Math.imul(hash ^ bits[vertex * attribute.itemSize + component], 16777619);
     }
-    let index = lookup.get(key);
-    if (index === undefined) {
-      index = vertices.length; lookup.set(key, index); vertices.push(vertex);
+    const head = buckets.get(hash) ?? 0;
+    let match = head;
+    while (match) {
+      const other = vertices[match - 1];
+      const equal = attributes.every(({ attribute, bits }) => {
+        const from = vertex * attribute.itemSize, to = other * attribute.itemSize;
+        for (let component = 0; component < attribute.itemSize; component++)
+          if (bits[from + component] !== bits[to + component]) return false;
+        return true;
+      });
+      if (equal) break;
+      match = next[match - 1];
     }
-    indices[vertex] = index;
+    if (!match) {
+      next[vertices.length] = head;
+      match = vertices.push(vertex); buckets.set(hash, match);
+    }
+    indices[vertex] = match - 1;
     if ((vertex + 1) % 512 === 0) yield;
   }
   if (vertices.length < count) {

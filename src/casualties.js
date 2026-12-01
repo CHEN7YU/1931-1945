@@ -28,23 +28,27 @@ export function corpseFootprint(geometry) {
 }
 
 export function* corpseFootprintWork(geometry) {
-  const positions = geometry.attributes.position, indices = geometry.index, cells = new Set(), size = .16;
+  const positions = geometry.attributes.position, indices = geometry.index, cells = new Map(), footprint = [], size = .16;
   if (!positions || positions.itemSize !== 3 || !positions.count || !positions.array.every(Number.isFinite)) {
     throw new Error('Casualty footprint requires finite rendered body geometry');
   }
   for (let at = 0; at < (indices?.count ?? positions.count); at += 3) {
-    const points = [0, 1, 2].map(corner => {
-      const index = indices ? indices.getX(at + corner) : at + corner;
-      return [positions.getX(index), positions.getZ(index)];
-    });
-    const minX = Math.floor(Math.min(...points.map(point => point[0])) / size);
-    const maxX = Math.floor(Math.max(...points.map(point => point[0])) / size);
-    const minZ = Math.floor(Math.min(...points.map(point => point[1])) / size);
-    const maxZ = Math.floor(Math.max(...points.map(point => point[1])) / size);
-    for (let x = minX; x <= maxX; x++) for (let z = minZ; z <= maxZ; z++) cells.add(`${x},${z}`);
+    const a = indices ? indices.getX(at) : at, b = indices ? indices.getX(at + 1) : at + 1;
+    const c = indices ? indices.getX(at + 2) : at + 2;
+    const ax = positions.getX(a), bx = positions.getX(b), cx = positions.getX(c);
+    const az = positions.getZ(a), bz = positions.getZ(b), cz = positions.getZ(c);
+    const minX = Math.floor(Math.min(ax, bx, cx) / size), maxX = Math.floor(Math.max(ax, bx, cx) / size);
+    const minZ = Math.floor(Math.min(az, bz, cz) / size), maxZ = Math.floor(Math.max(az, bz, cz) / size);
+    for (let x = minX; x <= maxX; x++) {
+      let column = cells.get(x);
+      if (!column) { column = new Set(); cells.set(x, column); }
+      for (let z = minZ; z <= maxZ; z++) if (!column.has(z)) {
+        column.add(z); footprint.push(Object.freeze([(x + .5) * size, (z + .5) * size]));
+      }
+    }
     if ((at + 3) % 384 === 0) yield;
   }
-  return Object.freeze([...cells].map(key => Object.freeze(key.split(',').map(value => (Number(value) + .5) * size))));
+  return Object.freeze(footprint);
 }
 
 export function placeCasualty(actor, casualty, boundsFor, blocked) {
@@ -55,7 +59,7 @@ export function placeCasualty(actor, casualty, boundsFor, blocked) {
   const cardinal = Math.round(actor.heading / (Math.PI / 2)) * Math.PI / 2;
   const headings = [actor.heading, cardinal, cardinal + Math.PI / 2];
   // The collision snapshot is fixed for this synchronous search; the ring is independent of the body variant.
-  const ringClear = [];
+  const ringClear = [], bodyHits = [];
   const shapes = new Map(variants.map(variant => {
     const bounds = boundsFor(variant, casualty.retainGun);
     if (!bounds || ![...bounds.min, ...bounds.max].every(Number.isFinite)) throw new Error('Casualty body bounds are invalid');
@@ -63,16 +67,24 @@ export function placeCasualty(actor, casualty, boundsFor, blocked) {
     if (!bounds.footprint) for (let x = bounds.min[0]; x <= bounds.max[0] + .001; x += Math.min(.18, bounds.max[0] - x || .18)) {
       for (let z = bounds.min[2]; z <= bounds.max[2] + .001; z += Math.min(.18, bounds.max[2] - z || .18)) points.push([x, z]);
     }
-    return [variant, points];
+    const columns = new Map();
+    for (const [x, z] of points) {
+      if (!columns.has(x)) columns.set(x, new Set());
+      columns.get(x).add(z);
+    }
+    return [variant, { points, columns }];
   }));
   for (let offsetIndex = 0; offsetIndex < offsets.length; offsetIndex++) for (const variant of variants) for (let headingIndex = 0; headingIndex < headings.length; headingIndex++) {
     const offset = offsets[offsetIndex], heading = headings[headingIndex];
+    const { points, columns } = shapes.get(variant);
+    const hits = (bodyHits[offsetIndex] ??= [])[headingIndex] ??= [];
+    // Shared local footprint points follow exactly the same world path in every variant.
+    if (hits.some(([x, z]) => columns.get(x)?.has(z))) continue;
     const yaw = Math.atan2(Math.sin(heading - actor.heading), Math.cos(heading - actor.heading));
     let clear = true;
     for (let phase = 0; phase < PLACEMENT_PHASES.length && clear; phase++) {
       const { progress, grow, slide, height } = PLACEMENT_PHASES[phase];
       const angle = actor.heading + yaw * progress, c = Math.cos(angle), s = Math.sin(angle);
-      const points = shapes.get(variant);
       const baseX = actor.position.x + offset.x * slide;
       const baseZ = actor.position.z + offset.z * slide;
       const ring = (ringClear[offsetIndex] ??= [])[headingIndex] ??= [];
@@ -89,7 +101,7 @@ export function placeCasualty(actor, casualty, boundsFor, blocked) {
         const x = points[index][0] * grow, z = points[index][1] * grow;
         const hit = blocked({ x: baseX + x * c + z * s, y: actor.position.y, z: baseZ - x * s + z * c }, .13, height);
         if (typeof hit !== 'boolean') throw new TypeError('Casualty collision query must return a boolean');
-        if (hit) { clear = false; break; }
+        if (hit) { hits.push(points[index]); clear = false; break; }
       }
     }
     if (clear) return Object.freeze({ ...casualty, variant, yaw, offset: Object.freeze(offset), wallLimited: false });

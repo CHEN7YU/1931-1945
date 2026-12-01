@@ -2374,8 +2374,8 @@ function deploy(squadId, spawnId = null, prepare = false) {
 }
 
 function canAbandonPlayerSquad() {
-  return encirclementMode && state === 'pause' && pausedFrom === 'playing' &&
-    unit?.type === 'infantry' && controlledSoldier(entities)?.health > 0 &&
+  return state === 'pause' && pausedFrom === 'playing' &&
+    unit && controlledSoldier(entities)?.health > 0 &&
     allies.some(actor => actor.health > 0) && !battleEnding.fading && !battleEnding.complete;
 }
 
@@ -2387,7 +2387,10 @@ function abandonPlayerSquad() {
     if (actor.health <= 0) continue;
     actor.dying = null;
     actor.fatalFall = null;
-    hurt(actor, actor.health, { credit: 'environment', cause: 'abandoned-squad', subjectId: actor.id }, 'fall');
+    const source = { credit: 'environment', cause: 'abandoned-squad', subjectId: actor.id };
+    const transport = occupiedVehicle(entities, actor);
+    if (transport) damageVehicle(transport, transport.health, source, 'boundary');
+    else hurt(actor, actor.health, source, 'fall');
   }
   resetDeathTransfer(deathTransfer);
   showOverlay('dead');

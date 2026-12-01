@@ -1,4 +1,4 @@
-import { NANJING_GATE_HEIGHT } from './nanjing-layout.js';
+import { NANJING_GATE_HEIGHT, NANJING_GATE_Z } from './nanjing-layout.js';
 import { NANJING_CASEMATE } from './nanjing-casemate.js';
 import { NANJING_DOCK, NANJING_WEST_GATE_Z } from './nanjing-campaign.js';
 import { FOOT_SPEEDS } from './locomotion.js';
@@ -31,7 +31,7 @@ export const NANJING_EMPLACEMENTS = Object.freeze([
   { id: 'ferry-front-south-mg', profile: 'maxim24', x: -86, z: -73, heading: -2.32 },
   { id: 'ferry-north-aa-west', profile: 'maxim24aa', x: -95, z: -98, heading: 0 },
   { id: 'ferry-north-aa-east', profile: 'maxim24aa', x: -86, z: -98, heading: 0 },
-  { id: 'gate-aa', profile: 'maxim24aa', x: 13.5, z: 20, altitude: NANJING_GATE_HEIGHT, heading: Math.PI },
+  { id: 'gate-aa', profile: 'maxim24aa', x: 13.5, z: NANJING_GATE_Z, altitude: NANJING_GATE_HEIGHT, heading: Math.PI },
   { id: 'dock-aa', profile: 'maxim24aa', x: -68, z: -71, altitude: .36, heading: -Math.PI / 2 },
 ].map(Object.freeze));
 

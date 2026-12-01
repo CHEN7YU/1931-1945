@@ -20,7 +20,7 @@ import { assignNanjingDefense, nanjingDefenseGoal, nanjingWallEntryWaypoint } fr
 import { nanjingDockDeploymentObstacles } from '../src/nanjing-dock-defense.js';
 import { casemateGateSlices } from '../src/nanjing-casemate.js';
 import { BATTLE_AREA, NANJING_BATTLE_AREA } from '../src/battle-boundary.js';
-import { NANJING_EMPLACEMENTS } from '../src/emplacements.js';
+import { NANJING_EMPLACEMENTS, createEmplacement, emplacementPose } from '../src/emplacements.js';
 import { NANJING_WALL_PLUMES } from '../src/nanjing-wall-damage.js';
 import { moveSupported } from '../src/infantry-traversal.js';
 import { openingSourceHiddenByCover } from '../src/civilian-crowd.js';
@@ -30,6 +30,27 @@ function housePoint(home, x, z) {
   const c = [1, 0, -1, 0][home.facing], s = [0, 1, 0, -1][home.facing];
   return { x: home.x + x * c + z * s, z: home.z - x * s + z * c };
 }
+
+test('gate anti-aircraft station leaves a full walking circuit and cardinal dismount clearance behind both parapets', () => {
+  const world = makeNanjingBattlefield(new THREE.Scene(), () => new THREE.MeshStandardMaterial());
+  const point = createEmplacement(NANJING_EMPLACEMENTS.find(spec => spec.id === 'gate-aa'));
+  for (let index = 0; index < 32; index++) {
+    const angle = index * Math.PI / 16;
+    const position = { x: point.x + Math.sin(angle) * 1.4, y: point.altitude,
+      z: point.z + Math.cos(angle) * 1.4 };
+    assert.equal(circleBlocked(position.x, position.z, .43, world.obstacles, position.y), false, `walking circuit ${index}`);
+    assert.equal(world.walkHeight(position.x, position.z, position.y), position.y, 'circuit stays on the gate roof');
+  }
+  for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    point.yaw = yaw;
+    const operator = emplacementPose(point, point.altitude).operator;
+    assert.equal(circleBlocked(operator.x, operator.z, .43, world.obstacles, operator.y), false);
+    const position = new THREE.Vector3(operator.x, operator.y, operator.z);
+    const moved = moveSupported(position, Math.sin(yaw) * .75, Math.cos(yaw) * .75, .43,
+      world.obstacles, world.walkHeight, world.moveInfantry);
+    assert.ok(Math.hypot(position.x - operator.x, position.z - operator.z) > .7, `dismount ${yaw}: ${JSON.stringify(moved)}`);
+  }
+});
 
 test('refugee cart collision footprints do not intersect other obstacles', () => {
   const world = makeNanjingBattlefield(new THREE.Scene(), () => new THREE.MeshStandardMaterial());

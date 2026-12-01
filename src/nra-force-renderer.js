@@ -90,9 +90,9 @@ function* bakeNraGeometryWork(mesh, preservePoseIdentity = false) {
     return { position: matrix, normal: new THREE.Matrix3().setFromMatrix4(matrix) };
   }) : null;
   for (let index = 0; index < source.position.count; index++) {
+    morphPoint.fromBufferAttribute(source.position, index);
+    morphNormal.fromBufferAttribute(source.normal, index);
     if (morphed) {
-      morphPoint.fromBufferAttribute(source.position, index);
-      morphNormal.fromBufferAttribute(source.normal, index);
       for (let target = 0; target < positionTargets.length; target++) {
         const influence = influences[target];
         if (!influence) continue;
@@ -115,17 +115,11 @@ function* bakeNraGeometryWork(mesh, preservePoseIdentity = false) {
         const weight = weights.getComponent(influence);
         if (!weight) continue;
         const palette = palettes[indices.getComponent(influence)];
-        if (morphed) {
-          point.addScaledVector(temporary.copy(morphPoint).applyMatrix4(palette.position), weight);
-          normal.addScaledVector(temporary.copy(morphNormal).applyMatrix3(palette.normal), weight);
-        } else {
-          point.addScaledVector(temporary.fromBufferAttribute(source.position, index).applyMatrix4(palette.position), weight);
-          normal.addScaledVector(temporary.fromBufferAttribute(source.normal, index).applyMatrix3(palette.normal), weight);
-        }
+        point.addScaledVector(temporary.copy(morphPoint).applyMatrix4(palette.position), weight);
+        normal.addScaledVector(temporary.copy(morphNormal).applyMatrix3(palette.normal), weight);
       }
     } else {
-      if (morphed) { point.copy(morphPoint); normal.copy(morphNormal); }
-      else { point.fromBufferAttribute(source.position, index); normal.fromBufferAttribute(source.normal, index); }
+      point.copy(morphPoint); normal.copy(morphNormal);
     }
     geometry.attributes.position.setXYZ(index, point.x, point.y, point.z);
     normal.normalize(); geometry.attributes.normal.setXYZ(index, normal.x, normal.y, normal.z);

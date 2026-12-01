@@ -70,7 +70,7 @@ test('analytic bank clipping catches oblique and lateral shots without range-dep
   ]) assert.throws(() => sihangRiverRayRange(...args), RangeError);
 });
 
-test('ROC cloth has the red field, blue upper-hoist canton, twelve white rays, pinned hoist and changing two-axis folds', () => {
+test('ROC cloth keeps the national pattern, weathering and open holes, with pinned hoist and gravity-led light-air folds', () => {
   const flag = createSihangFlag(new THREE.MeshStandardMaterial());
   const pole = flag.group.children.find(child => child.geometry?.type === 'CylinderGeometry');
   assert.equal(pole.geometry.parameters.height, 7);
@@ -78,13 +78,20 @@ test('ROC cloth has the red field, blue upper-hoist canton, twelve white rays, p
   assert.equal(flag.cloth.position.y, 5.85);
   const { geometry, material } = flag.cloth, texture = material.map;
   const pixel = (x, y) => Array.from(texture.image.data.slice((y * 384 + x) * 4, (y * 384 + x) * 4 + 3));
-  assert.deepEqual(pixel(300, 200), [194, 25, 38]);
-  assert.deepEqual(pixel(10, 240), [14, 43, 126]);
-  assert.deepEqual(pixel(96, 192), [255, 255, 255]);
+  const red = pixel(300, 200), blue = pixel(10, 240), white = pixel(96, 192);
+  assert.ok(red[0] > red[1] * 2 && red[0] < 170);
+  assert.ok(blue[2] > blue[0] * 1.5 && blue[2] < 110);
+  assert.ok(white[0] > 140 && white[0] < 240 && white[2] < white[0]);
+  assert.notDeepEqual(pixel(250, 200), red, 'cloth has uneven soot and fading');
+  const alpha = (x, y) => texture.image.data[(y * 384 + x) * 4 + 3];
+  assert.equal(alpha(Math.round(.64 * 384), Math.round(.62 * 256)), 0);
+  assert.equal(alpha(300, 200), 255);
+  assert.equal(material.alphaTest, .5);
   let transitions = 0, previous = false;
   for (let i = 0; i <= 720; i++) {
     const angle = i / 720 * Math.PI * 2;
-    const white = pixel(Math.round(96 + Math.cos(angle) * 36), Math.round(192 + Math.sin(angle) * 36))[0] === 255;
+    const color = pixel(Math.round(96 + Math.cos(angle) * 36), Math.round(192 + Math.sin(angle) * 36));
+    const white = color[0] > 120 && color[0] < color[1] * 1.15 && color[0] > color[2];
     if (white && !previous) transitions++;
     previous = white;
   }
@@ -106,6 +113,17 @@ test('ROC cloth has the red field, blue upper-hoist canton, twelve white rays, p
     }
   }
   assert.equal(yChanged && zChanged, true);
+  for (const time of [0, 4, 10, 20, 40]) {
+    flag.update(time);
+    const topFly = new THREE.Vector3().fromBufferAttribute(positions, 24);
+    assert.ok(topFly.x < 1.25, 'light air must not hold a three-metre flag horizontally');
+    assert.ok(topFly.y < -1.7, 'the free edge hangs below the pinned hoist');
+    for (let i = 0; i < positions.count; i++) {
+      const point = new THREE.Vector3().fromBufferAttribute(positions, i);
+      assert.ok(geometry.boundingBox.containsPoint(point));
+      assert.ok(point.distanceTo(geometry.boundingSphere.center) < geometry.boundingSphere.radius);
+    }
+  }
   assert.equal(flag.triangles, 768); assert.equal(flag.vertices, 425);
   assert.ok(Array.from(geometry.attributes.normal.array).every(Number.isFinite));
   assert.equal(flag.cloth.rotation.x, 0); assert.equal(flag.cloth.rotation.y, 0);

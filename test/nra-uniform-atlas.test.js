@@ -62,6 +62,25 @@ test('exact pose indices retain references beyond the 16-bit vertex limit', () =
   geometry.dispose(); merged.dispose(); restored.dispose(); expected.dispose(); material.dispose();
 });
 
+test('exact pose indexing resolves hash collisions and retains signed-zero attribute bits', () => {
+  const first = [0.6741203665733337, 0.8281803727149963, 0];
+  const second = [0.6886464357376099, 0.8950768709182739, 0];
+  const geometry = new THREE.BufferGeometry(), material = new THREE.MeshStandardMaterial();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+    ...first, ...second, ...first, ...second, first[0], first[1], -0, ...first,
+  ], 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(Array.from({ length: 6 }, () => [0, 0, 1]).flat(), 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(12), 2));
+  const original = new Uint32Array(geometry.attributes.position.array.buffer).slice();
+  const merged = mergeNraPose([{ geometry, material }], { mapGeometry() {} });
+  assert.equal(merged.attributes.position.count, 3);
+  assert.deepEqual([...merged.index.array], [0, 1, 0, 1, 2, 0]);
+  const restored = merged.toNonIndexed();
+  assert.deepEqual(new Uint32Array(restored.attributes.position.array.buffer), original);
+  assert.deepEqual(new Uint32Array(geometry.attributes.position.array.buffer), original);
+  geometry.dispose(); merged.dispose(); restored.dispose(); material.dispose();
+});
+
 test('one shared pose bank selects different A/B atlas tiles per instance without tinting skin or duplicating poses', () => {
   const previous = globalThis.document;
   globalThis.document = { createElement: () => ({ getContext: () => ({ fillRect() {} }) }) };

@@ -58,16 +58,23 @@ test('settled LOD preserves the selected pose without cloning or retaining disca
   actual.dispose(); expected.dispose(); source.dispose();
 });
 
-test('distant shared geometry preserves actual transformed skin vertices, normals, UVs and material groups', () => {
+for (const influences of [1, 4]) test(`distant shared geometry preserves transformed vertices, normals, UVs and groups with ${influences} bone weights`, () => {
   const geometry = new THREE.BoxGeometry(1, 1, 1);
   const count = geometry.attributes.position.count;
   const indices = new Uint16Array(count * 4), weights = new Float32Array(count * 4);
-  for (let index = 0; index < count; index++) weights[index * 4] = 1;
+  for (let index = 0; index < count; index++) for (let influence = 0; influence < influences; influence++) {
+    indices[index * 4 + influence] = influence;
+    weights[index * 4 + influence] = influences === 1 ? 1 : (influence + 1) / 10;
+  }
   geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(indices, 4));
   geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4));
-  const mesh = new THREE.SkinnedMesh(geometry, new THREE.MeshStandardMaterial()), bone = new THREE.Bone();
-  mesh.add(bone); mesh.bind(new THREE.Skeleton([bone]));
-  bone.position.y = .3; bone.rotation.z = .2; mesh.position.set(1, 2, 3); mesh.updateMatrixWorld(true);
+  const mesh = new THREE.SkinnedMesh(geometry, new THREE.MeshStandardMaterial());
+  const bones = Array.from({ length: influences }, () => new THREE.Bone());
+  mesh.add(...bones); mesh.bind(new THREE.Skeleton(bones));
+  for (const [index, bone] of bones.entries()) {
+    bone.position.y = .3 * (index + 1); bone.rotation.z = .2 - index * .15;
+  }
+  mesh.position.set(1, 2, 3); mesh.updateMatrixWorld(true);
   const baked = bakeNraGeometry(mesh);
   assert.equal(baked.attributes.skinIndex, undefined); assert.equal(baked.attributes.skinWeight, undefined);
   assert.deepEqual(baked.groups, geometry.groups);

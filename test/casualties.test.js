@@ -29,6 +29,26 @@ test('startup slices casualty footprint computation without changing indexed geo
   await assert.rejects(runStartupWork(corpseFootprintWork(geometry)), /finite rendered body geometry/);
 });
 
+test('casualty footprints retain first-seen coverage order across negative cells and overlapping triangles', () => {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute([
+    -.17, 0, -.17, 0, 0, -.17, -.17, 0, 0,
+    -.17, 0, -.17, .17, 0, -.17, -.17, 0, 0,
+  ], 3));
+  const expected = [
+    [-.24, -.24], [-.24, -.08], [-.24, .08],
+    [-.08, -.24], [-.08, -.08], [-.08, .08],
+    [.08, -.24], [.08, -.08], [.08, .08],
+    [.24, -.24], [.24, -.08], [.24, .08],
+  ];
+  assert.deepEqual(corpseFootprint(geometry), expected);
+  geometry.setIndex([0, 1, 2, 3, 4, 5, 0, 1, 2]);
+  const footprint = corpseFootprint(geometry);
+  assert.deepEqual(footprint, expected);
+  assert.ok(Object.isFrozen(footprint) && footprint.every(Object.isFrozen));
+  geometry.dispose();
+});
+
 test('casualty variants and retained/released guns are stable per original identity without rerolling battle randomness', () => {
   const samples = Array.from({ length: 60 }, (_, i) => corpse(i));
   assert.equal(new Set(samples.map(actor => actor.casualty.variant)).size, 4);
@@ -115,6 +135,31 @@ test('cached upright clearance preserves exhaustive placement across obstacles a
     }
   }
   assert.ok(newCalls < oldCalls * .7, `dense obstruction queries: ${newCalls} versus ${oldCalls}`);
+});
+
+test('a shared blocked body path rejects only variants containing that exact footprint point', () => {
+  const actor = corpse(0); actor.heading = .37;
+  const casualty = Object.freeze({ ...actor.casualty, variant: 0 });
+  const footprints = [[[1, 0]], [[0, 0], [1, 0]], [[0, 0], [-.1, 0]], [[0, 0]]];
+  const bounds = variant => ({ min: [-.1, 0, 0], max: [1, .6, 0], footprint: footprints[variant] });
+  const walls = [
+    { minX: .5, maxX: 4, minZ: -4, maxZ: 4, height: 3 },
+    { minX: -4, maxX: 4, minZ: -4, maxZ: -.5, height: 3 },
+  ];
+  let baselineBodyQueries = 0, bodyQueries = 0;
+  const blocked = (point, radius, height) => circleBlocked(point.x, point.z, radius, walls, point.y, height);
+  const expected = legacyPlaceCasualty(actor, casualty, bounds, (point, ...args) => {
+    if (Math.hypot(point.x, point.z) > .23) baselineBodyQueries++;
+    return blocked(point, ...args);
+  });
+  const actual = placeCasualty(actor, casualty, bounds, (point, ...args) => {
+    if (Math.hypot(point.x, point.z) > .23) bodyQueries++;
+    return blocked(point, ...args);
+  });
+  assert.deepEqual(actual, expected);
+  assert.equal(actual.variant, 2, 'the different footprint still gets its full original clearance check');
+  assert.ok(bodyQueries < baselineBodyQueries * .75,
+    `shared obstructed body queries: ${bodyQueries} versus ${baselineBodyQueries}`);
 });
 
 test('placement stays identical for prone poses, different floors, map edges and unsampled footprints', () => {
