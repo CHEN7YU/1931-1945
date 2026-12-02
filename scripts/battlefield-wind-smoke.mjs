@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { deployFromMenu, setQualityPreset } from './game-entry.mjs';
 
@@ -10,8 +12,13 @@ page.on('pageerror', error => errors.push(error.message));
 try {
   await page.route('**/src/main.js*', async route => {
     const response = await route.fetch();
-    await route.fulfill({ response, body: await response.text() + `
+    const source = await response.text();
+    const updateCall = 'battlefieldWind.update(camera, time, {';
+    assert.ok(source.includes(updateCall), 'the actual game wind update must be available');
+    await route.fulfill({ response, body: source.replace(updateCall,
+      'battlefieldWind.update(camera, time + (window.__windSmokeOffset ?? 0), {') + `
       window.__windSmoke = {
+        setTime(value) { window.__windSmokeOffset = value - time; },
         inspect() {
           camera.updateMatrixWorld(true);
           const direction = camera.getWorldDirection(new THREE.Vector3());
@@ -25,7 +32,8 @@ try {
             if (new THREE.Vector3().setFromMatrixScale(matrix).x < .01) continue;
             alignments.push(Math.abs(new THREE.Vector3(0, 0, 1).transformDirection(matrix).dot(direction)));
           }
-          return { state, time, direction: direction.toArray(), visible: mesh.visible,
+          return { state, time, windTime: time + (window.__windSmokeOffset ?? 0),
+            direction: direction.toArray(), visible: mesh.visible, gritVisible: battlefieldWind.grit.visible,
             opacity: mesh.material.opacity, count: mesh.count, alignments };
         },
         pixels() {
@@ -59,17 +67,30 @@ try {
   });
   const url = new URL(process.env.GAME_URL ?? 'http://127.0.0.1:5173');
   url.searchParams.set('campaign', 'nanjing');
-  url.searchParams.set('character', 'procedural');
+  if (process.env.WIND_REAL_CHARACTERS !== '1') url.searchParams.set('character', 'procedural');
   url.searchParams.set('seed', '1937');
   await page.goto(url.href, { timeout: 180000 });
   await setQualityPreset(page, 'low');
   await deployFromMenu(page);
-  await page.waitForFunction(() => window.__battle?.state === 'playing' && window.__battle.time >= 4.68,
+  await page.waitForFunction(() => window.__battle?.state === 'playing' && window.__battle.time >= 1,
     null, { timeout: 180000 });
+  if (await page.locator('#mission-briefing').isVisible()) await page.locator('[data-mission-dismiss]').click();
 
+  const artifactDir = process.env.WIND_ARTIFACT_DIR;
+  if (artifactDir) await mkdir(artifactDir, { recursive: true });
+  await page.evaluate(() => window.__windSmoke.setTime(30.68));
+  await page.waitForFunction(() => !window.__windSmoke.inspect().visible);
+  const quiet = await page.evaluate(() => ({ ...window.__windSmoke.inspect(), pixels: window.__windSmoke.pixels() }));
+  assert.equal(quiet.gritVisible, false, 'the intervening gust must not keep blowing grit');
+  assert.equal(quiet.pixels.changed, 0, 'there is no dust overlay during the quiet interval');
+  if (artifactDir) await page.screenshot({ path: join(artifactDir, 'wind-quiet.png') });
+
+  await page.evaluate(() => window.__windSmoke.setTime(3.2));
+  await page.waitForFunction(() => window.__windSmoke.inspect().visible && window.__windSmoke.inspect().opacity > .4);
   const forward = await page.evaluate(() => ({ ...window.__windSmoke.inspect(), pixels: window.__windSmoke.pixels() }));
   assert.equal(forward.visible, true);
   assert.ok(forward.pixels.changed > 200, 'the actual game frame must contain visible windblown dust');
+  if (artifactDir) await page.screenshot({ path: join(artifactDir, 'wind-gust.png') });
 
   const yaw = await page.evaluate(() => window.__battle.look.yaw);
   await page.mouse.move(480, 270);
@@ -85,11 +106,16 @@ try {
     'production dust remains camera-facing after the player turns');
   assert.ok(turned.pixels.changed > 200, 'dust remains visible in the turned game view');
 
+  await page.evaluate(() => window.__windSmoke.setTime(30.68));
+  await page.waitForFunction(() => !window.__windSmoke.inspect().visible && !window.__windSmoke.inspect().gritVisible);
+  await page.evaluate(() => window.__windSmoke.setTime(55.2));
+  await page.waitForFunction(() => window.__windSmoke.inspect().visible && window.__windSmoke.inspect().gritVisible);
+
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => window.__battle.state === 'pause');
   await page.waitForFunction(() => !window.__windSmoke.inspect().visible);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ forwardPixels: forward.pixels.changed, turnedPixels: turned.pixels.changed,
+  console.log(JSON.stringify({ quietPixels: quiet.pixels.changed, forwardPixels: forward.pixels.changed, turnedPixels: turned.pixels.changed,
     minAlignment: Math.min(...turned.alignments), paused: true }));
 } finally {
   await browser.close();

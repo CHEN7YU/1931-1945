@@ -118,13 +118,44 @@ test('ground dust faces the viewer from every direction and keeps drifting as a 
   wind.dispose();
 });
 
+test('dust and grit appear only during occasional gusts, with quiet intervals', () => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  camera.position.y = 1.7;
+  const wind = createBattlefieldWind(scene, () => 0);
+  const bursts = [];
+  let started = null;
+  for (let time = 0; time <= 156; time += .25) {
+    wind.update(camera, time, { preset: 'low', automaticLevel: 2 });
+    assert.equal(wind.dust.visible, wind.grit.visible, 'dust and grit share the same gust');
+    assert.equal(wind.leaves.visible, true, 'quiet intervals retain the existing leaves');
+    if (wind.dust.visible && started === null) started = time;
+    if (!wind.dust.visible && started !== null) {
+      bursts.push({ start: started, duration: time - started });
+      started = null;
+    }
+  }
+  assert.equal(bursts.length, 3);
+  assert.ok(bursts.every(burst => burst.duration >= 6 && burst.duration <= 8),
+    'each dust burst lasts only a few seconds');
+  assert.ok(bursts.slice(1).every((burst, index) => burst.start - bursts[index].start >= 50),
+    'successive bursts are separated by a long quiet interval');
+  wind.update(camera, 4.68);
+  assert.ok(wind.dust.material.opacity > .5, 'the occasional peak remains visible');
+  wind.update(camera, 30.68);
+  assert.equal(wind.dust.visible, false, 'the intervening gust does not produce dust');
+  assert.equal(wind.grit.visible, false);
+  wind.update(camera, 56.68);
+  assert.ok(wind.dust.visible && wind.grit.visible, 'the effect returns for a later gust');
+  wind.dispose();
+});
+
 test('grit still skips along the ground in reduced quality rather than disappearing', () => {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
   camera.position.y = 1.7;
   const wind = createBattlefieldWind(scene, () => 0, { lowMemory: true });
   const matrix = new THREE.Matrix4(), position = new THREE.Vector3(), heights = [];
   let firstX, lastX;
-  for (let time = 0; time <= 10; time += .05) {
+  for (let time = 2; time <= 7; time += .05) {
     wind.update(camera, time, { automaticLevel: 2 });
     assert.equal(wind.grit.count, 2);
     wind.grit.getMatrixAt(0, matrix);

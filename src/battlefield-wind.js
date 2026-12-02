@@ -249,18 +249,22 @@ export function createBattlefieldWind(scene, groundHeight, { lowMemory = false }
             grit: Math.min(normalBudget.grit, 4) }
           : normalBudget;
     const visible = active && camera.position.y < 9;
+    const debrisStrength = Math.floor(time / 26) % 2 === 0
+      ? THREE.MathUtils.smoothstep(strength, .3, .68) : 0;
     for (const [mesh, count] of [[leaves, budget.leaves], [dust, budget.dust], [grit, budget.grit]]) {
       mesh.count = count;
-      mesh.visible = visible && count > 0;
+      mesh.visible = visible && count > 0 && (mesh === leaves || debrisStrength > 0);
     }
     if (visible) {
       updateParticles(leaves, leafParticles, camera, time, windX, windZ, 'leaf');
-      updateParticles(dust, dustParticles, camera, time, windX, windZ, 'dust');
-      updateParticles(grit, gritParticles, camera, time, windX, windZ, 'grit');
+      if (debrisStrength > 0) {
+        updateParticles(dust, dustParticles, camera, time, windX, windZ, 'dust');
+        updateParticles(grit, gritParticles, camera, time, windX, windZ, 'grit');
+      }
       const altitudeFade = THREE.MathUtils.clamp((9 - camera.position.y) / 3, 0, 1);
-      dustMaterial.opacity = (.19 + strength * .38) * altitudeFade;
+      dustMaterial.opacity = (.19 + strength * .38) * altitudeFade * debrisStrength;
       leafMaterial.opacity = .76 * altitudeFade;
-      gritMaterial.opacity = .84 * altitudeFade;
+      gritMaterial.opacity = .84 * altitudeFade * debrisStrength;
     }
     updateAudio(active && visible, strength);
     return { strength, gust: strength > .62, active: visible, budget: { ...budget } };
