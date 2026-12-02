@@ -38,6 +38,11 @@ try {
       assert.ok(body.includes(gate), 'baseline requires the opening source gate');
       body = body.replace(gate, 'if (false && data.openingWave && !data.active && !civilian.visible && time >= data.releaseAt) {');
     }
+    if (process.env.OPENING_STALL === '1') {
+      const crossing = 'recordNanjingCivilianRiverCrossing(nanjingCampaign, civilian);';
+      assert.ok(body.includes(crossing), 'stalled opening requires the real crossing path');
+      body = body.replace(crossing, `if (civilian.userData.civilianId !== 0) ${crossing}`);
+    }
     await route.fulfill({ response, body: body + `
       const onOpeningBridge = position => Math.abs(position.x + 24) < 5 && position.z > 39 && position.z < 65;
       const originalUpdateOpeningCivilians = updateNanjingCivilians;
@@ -49,7 +54,8 @@ try {
         originalUpdateNanjingMission(dt);
         if (!previouslyReleased && nanjingCampaign.openingAssaultReleased) {
           const opening = world.civilians.filter(person => person.userData.openingWave);
-          assaultSnapshot = { time, crossed: opening.filter(person => person.userData.crossedRiver).length,
+          assaultSnapshot = { time, wait: nanjingCampaign.openingWaitElapsed,
+            crossed: opening.filter(person => person.userData.crossedRiver).length,
             deadBeforeCrossing: opening.filter(person => person.userData.dead && !person.userData.crossedRiver).length,
             pending: opening.filter(person => !person.userData.dead && !person.userData.crossedRiver)
               .map(person => person.userData.civilianId) };
@@ -133,9 +139,12 @@ try {
     assert.equal(sample.timerLabel, '等待百姓过桥');
   }
   const attack = samples.find(sample => sample.assaultSnapshot);
-  assert.ok(attack, 'the opening attack must start after the refugees finish crossing');
-  assert.deepEqual(attack.assaultSnapshot.pending, []);
-  assert.equal(attack.assaultSnapshot.crossed + attack.assaultSnapshot.deadBeforeCrossing, 60);
+  assert.ok(attack, 'the opening attack must start when the refugees finish or the timer expires');
+  assert.ok(attack.assaultSnapshot.wait <= 30.1, 'opening wait must not exceed the 30-second limit');
+  if (attack.assaultSnapshot.pending.length) assert.ok(attack.assaultSnapshot.wait >= 30);
+  else assert.equal(attack.assaultSnapshot.crossed + attack.assaultSnapshot.deadBeforeCrossing, 60);
+  if (process.env.OPENING_STALL === '1')
+    assert.ok(attack.assaultSnapshot.pending.includes(0), 'a blocked refugee remains uncounted when the attack begins');
   await page.waitForFunction(() => timedOpeningSample().squads === 8, null, { timeout: 180000 });
   assert.match(attack.hud, /百姓过河 \d+\/60/);
   assert.ok(['中华门防守倒计时', '日军集结中 · 防守倒计时'].includes(attack.timerLabel));

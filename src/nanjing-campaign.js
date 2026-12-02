@@ -3,6 +3,7 @@ import { NANJING_COURTYARDS, NANJING_SOLDIER_CAVE,
 
 export const NANJING_STAGE_SECONDS = 3 * 60;
 export const NANJING_OPENING_CIVILIAN_COUNT = 60;
+export const NANJING_OPENING_TIMEOUT_SECONDS = 30;
 
 export function createNanjingOpeningDeployment() {
   let pending = [], attempted = false;
@@ -236,6 +237,7 @@ export function createNanjingCampaign() {
     civiliansEnteredCity: 0,
     civiliansCrossedRiver: 0,
     openingAssaultReleased: false,
+    openingWaitElapsed: 0,
     openingDeploymentBlockedReported: false,
     civiliansUnrescued: 0,
     civilianEnRouteCasualties: 0,
@@ -307,7 +309,8 @@ export function nanjingOpeningAssaultReady(campaign, civilians) {
   if (!Array.isArray(civilians)) throw new TypeError('Opening assault requires the civilian roster');
   if (campaign.stage !== 'gate-defense' || campaign.openingAssaultReleased || campaign.outcome) return false;
   const opening = civilians.filter(civilian => civilian.userData.openingWave);
-  return opening.length === NANJING_OPENING_CIVILIAN_COUNT &&
+  return campaign.openingWaitElapsed >= NANJING_OPENING_TIMEOUT_SECONDS ||
+    opening.length === NANJING_OPENING_CIVILIAN_COUNT &&
     opening.every(civilian => civilian.userData.crossedRiver || civilian.userData.dead);
 }
 
@@ -315,7 +318,10 @@ export function advanceNanjingCampaign(campaign, dt) {
   if (!Number.isFinite(dt) || dt < 0) throw new RangeError('Nanjing campaign time must be finite and non-negative');
   if (campaign.outcome) return campaign.outcome;
   if (campaign.stage === 'gate-defense') {
-    if (!campaign.openingAssaultReleased) return null;
+    if (!campaign.openingAssaultReleased) {
+      campaign.openingWaitElapsed += dt;
+      return null;
+    }
     campaign.stageElapsed += dt;
     campaign.stageRemaining = Math.max(0, NANJING_STAGE_SECONDS - campaign.stageElapsed);
     if (campaign.stageRemaining === 0) {

@@ -49,7 +49,7 @@ try {
             person.position.z=37.9;
             recordNanjingCivilianRiverCrossing(nanjingCampaign,person);
           }
-          advanceNanjingCampaign(nanjingCampaign,600);updateNanjingMission(0);
+          advanceNanjingCampaign(nanjingCampaign,29);updateNanjingMission(0);
           const held={released:nanjingCampaign.openingAssaultReleased,
             squads:infantry.filter(unit=>unit.members.length).length,
             vehicles:[...entities.vehicles.values()].filter(vehicle=>vehicle.team==='enemy').length};

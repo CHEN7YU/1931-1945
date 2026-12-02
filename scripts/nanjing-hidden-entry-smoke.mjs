@@ -23,7 +23,7 @@ await page.route('**/src/main.js*', async route => {
         originalUpdateOpeningMission(dt);
         if (!wasReleased && nanjingCampaign.openingAssaultReleased) {
           const opening = world.civilians.filter(person => person.userData.openingWave);
-          naturalRelease = { time,
+          naturalRelease = { time, wait: nanjingCampaign.openingWaitElapsed,
             crossed: opening.filter(person => person.userData.crossedRiver).length,
             deadBeforeCrossing: opening.filter(person => person.userData.dead && !person.userData.crossedRiver).length,
             pending: opening.filter(person => !person.userData.dead && !person.userData.crossedRiver).length };
@@ -177,8 +177,9 @@ try {
     if (process.env.ENTRY_RESULT) await writeFile(process.env.ENTRY_RESULT, JSON.stringify(result, null, 2));
     if (process.env.ENTRY_SCREENSHOT) await page.screenshot({ path: process.env.ENTRY_SCREENSHOT });
     console.log(JSON.stringify(result));
-    assert.ok(release && release.pending === 0 && release.crossed + release.deadBeforeCrossing === 60,
-      'the actual opening evacuation must finish before release');
+    assert.ok(release && release.wait <= 30.1, 'the opening must release within 30 simulation seconds');
+    if (release.pending > 0) assert.ok(release.wait >= 30, 'unfinished evacuation requires the timeout');
+    else assert.equal(release.crossed + release.deadBeforeCrossing, 60);
     assert.equal(records.length, 10, 'the complete first wave must enter');
     assert.equal(records.filter(record => record.kind === 'infantry').length, 8);
     assert.equal(records.find(record => record.kind === 'plane')?.count, 3);

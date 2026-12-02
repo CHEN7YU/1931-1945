@@ -7,7 +7,7 @@ import {
   completeNanjingCrossing, createNanjingCampaign, departNanjingBoat, overrunNanjingDock, recordNanjingSquadEvacuation, recordNanjingPlayerDeparture,
   isNanjingSpawnAvailable, nanjingDockSpawnId, nanjingMissionVoice, nanjingEvacuationVoice, registerCivilianArrival, registerCivilianCasualties, returnNanjingBoat, nanjingWallExitWaypoint,
   nanjingCivilianEvacuationStatus, nanjingPlayerBoardingReady, recordNanjingCivilianCityEntry,
-  NANJING_CIVILIAN_RIVER_NORTH_BANK_Z, NANJING_OPENING_CIVILIAN_COUNT, nanjingOpeningAssaultReady,
+  NANJING_CIVILIAN_RIVER_NORTH_BANK_Z, NANJING_OPENING_CIVILIAN_COUNT, NANJING_OPENING_TIMEOUT_SECONDS, nanjingOpeningAssaultReady,
   recordNanjingCivilianRiverCrossing, nanjingDockApproachReached, createNanjingOpeningDeployment,
 } from '../src/nanjing-campaign.js';
 import { NANJING_COURTYARDS, NANJING_GATE_NORTH_EDGE, NANJING_GATE_POSITIONS, NANJING_GATE_TUNNEL, NANJING_WALL_RAMPS, NANJING_WALL_WALK } from '../src/nanjing-layout.js';
@@ -29,7 +29,7 @@ test('only living opening refugees who pass the inner gate count as safely enter
   assert.equal(campaign.civiliansEnteredCity, 1);
 });
 
-test('opening assault waits for every opening refugee to cross or die without consuming defense time', () => {
+test('opening assault can start early when every opening refugee crosses or dies', () => {
   const campaign = createNanjingCampaign();
   const refugees = Array.from({ length: NANJING_OPENING_CIVILIAN_COUNT }, () =>
     ({ userData: { openingWave: true }, position: { z: NANJING_CIVILIAN_RIVER_NORTH_BANK_Z } }));
@@ -46,7 +46,7 @@ test('opening assault waits for every opening refugee to cross or die without co
     { userData: { openingWave: false }, position: refugee.position }), false);
   assert.equal(recordNanjingCivilianRiverCrossing(campaign,
     { userData: { openingWave: true, dead: true }, position: refugee.position }), false);
-  advanceNanjingCampaign(campaign, 600);
+  advanceNanjingCampaign(campaign, 20);
   assert.equal(campaign.stage, 'gate-defense');
   assert.equal(campaign.stageRemaining, NANJING_STAGE_SECONDS);
   assert.equal(campaign.stageElapsed, 0);
@@ -69,6 +69,29 @@ test('opening assault waits for every opening refugee to cross or die without co
   campaign.outcome = null;
   campaign.stage = 'withdrawal';
   assert.equal(nanjingOpeningAssaultReady(campaign, refugees), false);
+});
+
+test('stalled refugees release the existing opening deployment after 30 active seconds', () => {
+  const campaign = createNanjingCampaign();
+  const refugees = Array.from({ length: NANJING_OPENING_CIVILIAN_COUNT }, () =>
+    ({ userData: { openingWave: true, crossedRiver: false, dead: false } }));
+  const formation = { id: 'enemy', team: 'enemy', generation: 0, reserve: true };
+  const deployment = createNanjingOpeningDeployment();
+  advanceNanjingCampaign(campaign, NANJING_OPENING_TIMEOUT_SECONDS - .01);
+  assert.equal(nanjingOpeningAssaultReady(campaign, refugees), false);
+  assert.equal(campaign.stageRemaining, NANJING_STAGE_SECONDS);
+  advanceNanjingCampaign(campaign, .01);
+  assert.equal(nanjingOpeningAssaultReady(campaign, refugees), true);
+  campaign.openingAssaultReleased = true;
+  deployment.release([formation]);
+  deployment.beginFrame();
+  assert.equal(deployment.update(30, item => { item.generation++; return true; }).spawned, true);
+  assert.equal(nanjingOpeningAssaultReady(campaign, refugees), false);
+  assert.ok(refugees.every(person => !person.userData.crossedRiver && !person.userData.dead));
+  assert.equal(campaign.civiliansCrossedRiver, 0);
+  advanceNanjingCampaign(campaign, 1);
+  assert.equal(campaign.stageRemaining, NANJING_STAGE_SECONDS - 1);
+  assert.equal(createNanjingCampaign().openingWaitElapsed, 0);
 });
 
 test('opening Japanese infantry, armor and aircraft stage south of the river', () => {

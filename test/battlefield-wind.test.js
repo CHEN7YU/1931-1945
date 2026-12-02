@@ -33,7 +33,7 @@ test('wind visuals stay instanced, non-colliding and reduce their budget under q
   const low = wind.update(camera, 8, { preset: 'low' });
   assert.deepEqual(low.budget, WIND_PARTICLE_BUDGETS.low);
   const pressure = wind.update(camera, 8, { automaticLevel: 3 });
-  assert.deepEqual(pressure.budget, { leaves: 0, dust: 5, grit: 0 });
+  assert.deepEqual(pressure.budget, { leaves: 0, dust: 7, grit: 1 });
   const paused = wind.update(camera, 8, { active: false });
   assert.equal(paused.active, false);
   assert.ok([wind.leaves, wind.dust, wind.grit].every(mesh => !mesh.visible));
@@ -47,6 +47,96 @@ test('wind visuals stay instanced, non-colliding and reduce their budget under q
   assert.equal(compact.leaves.instanceMatrix.array.length, WIND_PARTICLE_BUDGETS.low.leaves * 16);
   assert.equal(compact.dust.instanceMatrix.array.length, WIND_PARTICLE_BUDGETS.low.dust * 16);
   compact.dispose();
+});
+
+test('fallen leaves move with the gust near the ground and fade before reaching the camera', () => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  camera.position.y = 1.7;
+  const wind = createBattlefieldWind(scene, () => 0);
+  const matrix = new THREE.Matrix4(), position = new THREE.Vector3(), scale = new THREE.Vector3();
+  wind.update(camera, 0);
+  wind.update(camera, 4.68);
+  wind.leaves.getMatrixAt(0, matrix);
+  const peakX = position.setFromMatrixPosition(matrix).x;
+  const gustDustOpacity = wind.dust.material.opacity;
+  wind.update(camera, 8);
+  wind.leaves.getMatrixAt(0, matrix);
+  position.setFromMatrixPosition(matrix);
+  assert.ok(position.x > peakX, 'the leaf continues downwind as the gust subsides');
+  for (let index = 0; index < wind.leaves.count; index++) {
+    wind.leaves.getMatrixAt(index, matrix);
+    const leaf = new THREE.Vector3().setFromMatrixPosition(matrix);
+    assert.ok(leaf.y >= .009 && leaf.y < .49, 'leaves roll or briefly lift near the ground');
+  }
+  const heights = [];
+  for (let time = 8; time <= 20; time += .1) {
+    wind.update(camera, time);
+    wind.leaves.getMatrixAt(0, matrix);
+    heights.push(new THREE.Vector3().setFromMatrixPosition(matrix).y);
+  }
+  const highest = heights.indexOf(Math.max(...heights));
+  assert.ok(heights[highest] > .1 && heights.slice(highest + 1).some(height => height < .011),
+    'a lifted leaf descends and settles on the ground');
+  assert.ok(gustDustOpacity > wind.dust.material.opacity, 'gusts strengthen the ground-level dust');
+  const { data: texture, width, height } = wind.dust.material.map.image;
+  assert.equal(texture[3], 0);
+  assert.ok(texture[(Math.floor(height / 2) * width + Math.floor(width / 2)) * 4 + 3] > 200,
+    'dust has a soft edge and a visible center');
+  wind.leaves.getMatrixAt(0, matrix);
+  position.setFromMatrixPosition(matrix);
+  camera.position.set(position.x, 1.7, position.z);
+  wind.update(camera, 20);
+  wind.leaves.getMatrixAt(0, matrix);
+  scale.setFromMatrixScale(matrix);
+  assert.ok(scale.length() < .001, 'a leaf cannot become a large foreground overlay');
+  const colors = wind.leaves.geometry.getAttribute('color');
+  assert.notEqual(colors.getX(0), colors.getX(1), 'the folded leaf has a shaded center');
+  wind.dispose();
+});
+
+test('ground dust faces the viewer from every direction and keeps drifting as a gust fades', () => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  camera.position.y = 1.7;
+  const wind = createBattlefieldWind(scene, () => 0);
+  const matrix = new THREE.Matrix4(), normal = new THREE.Vector3(), position = new THREE.Vector3();
+  wind.update(camera, 0);
+  wind.update(camera, 4.68);
+  wind.dust.getMatrixAt(4, matrix);
+  const peakX = position.setFromMatrixPosition(matrix).x;
+  wind.update(camera, 8);
+  wind.dust.getMatrixAt(4, matrix);
+  assert.ok(position.setFromMatrixPosition(matrix).x > peakX, 'dust does not jump backwards when the gust weakens');
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    camera.lookAt(x, 1.7, z);
+    camera.updateMatrixWorld(true);
+    wind.update(camera, 8, { preset: 'low' });
+    wind.dust.getMatrixAt(4, matrix);
+    normal.set(0, 0, 1).transformDirection(matrix);
+    assert.ok(Math.abs(normal.dot(new THREE.Vector3(x, 0, z))) > .99,
+      `dust must not turn edge-on when looking toward ${x}, ${z}`);
+  }
+  wind.dispose();
+});
+
+test('grit still skips along the ground in reduced quality rather than disappearing', () => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  camera.position.y = 1.7;
+  const wind = createBattlefieldWind(scene, () => 0, { lowMemory: true });
+  const matrix = new THREE.Matrix4(), position = new THREE.Vector3(), heights = [];
+  let firstX, lastX;
+  for (let time = 0; time <= 10; time += .05) {
+    wind.update(camera, time, { automaticLevel: 2 });
+    assert.equal(wind.grit.count, 2);
+    wind.grit.getMatrixAt(0, matrix);
+    position.setFromMatrixPosition(matrix);
+    firstX ??= position.x;
+    lastX = position.x;
+    heights.push(position.y);
+  }
+  assert.ok(lastX > firstX, 'grit travels downwind through the gust');
+  assert.ok(Math.max(...heights) - Math.min(...heights) > .1 && Math.max(...heights) < .3,
+    'grit hops briefly instead of hovering high above the ground');
+  wind.dispose();
 });
 
 test('wind audio is a single low-pass ambience loop attached to the effects output', () => {

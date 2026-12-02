@@ -77,7 +77,7 @@ try {
     sample.campaign.airSupport.count === 0 && sample.campaign.stageElapsed === 0),
     'infantry and aircraft must remain in reserve without consuming defense time');
   assert.ok(samples.some(sample => sample.campaign.openingAssaultReleased),
-    'the Japanese assault must release after the opening refugees finish crossing');
+    'the Japanese assault must release after the opening refugees finish crossing or the timeout');
   const firstWave = samples.find(sample => sample.units.length === 8 &&
     sample.units.every(unit => unit.members.length > 0));
   assert.ok(firstWave, 'all eight Japanese squads must spawn after the opening evacuation');
