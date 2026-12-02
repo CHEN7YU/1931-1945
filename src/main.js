@@ -160,6 +160,7 @@ import { getPlayerPreferences, lookSensitivity } from './player-preferences.js';
 import { startupResourceProfile, createStartupTextureBudget } from './startup-resources.js';
 import { squadBoundDecision } from './squad-coordination.js';
 import { createAudioMixer } from './audio-mixer.js';
+import { createBattlefieldWind } from './battlefield-wind.js';
 import { getPreferenceControls } from './preference-controls.js';
 import { weaponRestriction } from './weapon-feedback.js';
 import { applyCloseWeaponPose } from './weapon-close-pose.js';
@@ -375,6 +376,7 @@ const blueFieldCaps = !benchmark && ['taierzhuang-fort', 'taierzhuang-streets', 
 const encirclementMode = !benchmark && campaign.id === 'taierzhuang-fort';
 const battleLayout = nanjingCampaignMode ? { campaign: 'nanjing' } : benchmark ? {} : campaignLayout(campaign.id);
 const world = makeWorld(scene, surface, battleLayout);
+const battlefieldWind = createBattlefieldWind(scene, world.groundHeight, { lowMemory: startupResources.lowMemory });
 let sihangEnemyPosts = null;
 const staticRescue = nanjingCampaignMode ? createStaticSceneBatchRescue(scene, { protectedMeshes: world.solids }) : null;
 if (nanjingCampaignMode) for (const aircraft of world.aircraft) aircraft.visible = false;
@@ -1157,6 +1159,7 @@ function initAudio() {
     noiseBuffer = audioContext.createBuffer(1, audioContext.sampleRate, audioContext.sampleRate);
     const samples = noiseBuffer.getChannelData(0);
     for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    battlefieldWind.attachAudio(audioContext, noiseBuffer, audioMixer.output('effects'));
     grenadeBlastAudio = createGrenadeBlastAudio(audioContext, noiseBuffer, audioMixer.output('weapons'), audioMixer.output('effects'));
   }
   if (audioContext.state === 'suspended') audioContext.resume().catch(error => {
@@ -9622,7 +9625,12 @@ function tickFrame(now) {
     sihangNight.update(sihangCampaign);
     world.setNightLighting(sihangNight.snapshot.transition);
   }
-  if (world.updateFlag) world.updateFlag(time);
+  const wind = battlefieldWind.update(camera, time, {
+    active: state === 'playing',
+    preset: graphics.snapshot.preset,
+    automaticLevel: graphics.snapshot.automaticLevel,
+  });
+  if (world.updateFlag) world.updateFlag(time, wind.strength);
   else for (const flag of world.flags) if (!flag.userData.groundCaptureMarker) flag.rotation.y = Math.sin(now * .0015) * .08;
   updateDoorPrompt();
   renderGrenades();

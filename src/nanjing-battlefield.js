@@ -784,9 +784,9 @@ export function makeNanjingBattlefield(scene, surface) {
   });
   const animatedGateFlags = [...gateFlags, ...westGateFlags];
   let gateFlagTime;
-  function updateFlag(time) {
+  function updateFlag(time, wind = .25) {
     if (time === gateFlagTime) return;
-    for (const [index, flag] of animatedGateFlags.entries()) flag.update(time + index * .55);
+    for (const [index, flag] of animatedGateFlags.entries()) flag.update(time + index * .55, wind);
     gateFlagTime = time;
   }
   updateFlag(0);

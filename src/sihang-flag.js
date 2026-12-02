@@ -56,20 +56,20 @@ export function createSihangFlag(material, { poleHeight = 7 } = {}) {
   cloth.name = 'sihang-roc-cloth'; cloth.position.y = poleHeight - 1.15;
   cloth.userData.flag = { nation: 'ROC', aspect: 1.5, rays: 12, pinnedHoist: true };
   // Fixed conservative bounds cover every fold; flag is deliberately absent from solids.
-  geometry.boundingBox = new THREE.Box3(new THREE.Vector3(0, -4.1, -.4), new THREE.Vector3(1.3, 1.15, .4));
+  geometry.boundingBox = new THREE.Box3(new THREE.Vector3(0, -4.1, -.4), new THREE.Vector3(1.6, 1.15, .4));
   geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(.6, -1.5, 0), 2.8);
   group.add(cloth);
-  function update(time) {
-    if (!Number.isFinite(time)) throw new RangeError('Sihang flag requires finite simulation time');
+  function update(time, wind = .25) {
+    if (!Number.isFinite(time) || !Number.isFinite(wind) || wind < 0 || wind > 1)
+      throw new RangeError('Sihang flag requires finite simulation time and wind strength');
     const positions = geometry.attributes.position;
-    // Light air: gravity dominates instead of implying a strong, inaudible wind.
-    const spread = .34 + .06 * Math.sin(time * .37), sag = Math.sqrt(1 - spread * spread);
+    const spread = .34 + .06 * Math.sin(time * .37) + (wind - .25) * .14, sag = Math.sqrt(1 - spread * spread);
     for (let i = 0; i < positions.count; i++) {
       const x = rest[i * 3], y = rest[i * 3 + 1], free = x / 3;
       positions.setXYZ(i, x * spread,
-        x === 0 ? y : y - x * sag + free * .025 * Math.sin(x * 3.2 - time * .8 + y * 2),
-        x === 0 ? 0 : free * (.16 * Math.sin(x * 2.8 - time * .7 + y * 1.3) +
-          .06 * Math.sin(x * 6.5 + y * 3 - time * 1.1)));
+        x === 0 ? y : y - x * sag + free * (.025 + wind * .018) * Math.sin(x * 3.2 - time * (.65 + wind * .6) + y * 2),
+        x === 0 ? 0 : free * ((.12 + wind * .16) * Math.sin(x * 2.8 - time * (.55 + wind * .6) + y * 1.3) +
+          .06 * Math.sin(x * 6.5 + y * 3 - time * (.9 + wind * .7))));
     }
     positions.needsUpdate = true; geometry.computeVertexNormals();
   }

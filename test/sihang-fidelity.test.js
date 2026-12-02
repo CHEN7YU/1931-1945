@@ -124,11 +124,18 @@ test('ROC cloth keeps the national pattern, weathering and open holes, with pinn
       assert.ok(point.distanceTo(geometry.boundingSphere.center) < geometry.boundingSphere.radius);
     }
   }
+  flag.update(4.68, .16);
+  const lightAirX = positions.getX(24);
+  flag.update(4.68, 1);
+  assert.ok(positions.getX(24) > lightAirX + .3, 'gusts spread the cloth farther than the light breeze');
+  for (let i = 0; i < positions.count; i++)
+    assert.ok(geometry.boundingBox.containsPoint(new THREE.Vector3().fromBufferAttribute(positions, i)));
   assert.equal(flag.triangles, 768); assert.equal(flag.vertices, 425);
   assert.ok(Array.from(geometry.attributes.normal.array).every(Number.isFinite));
   assert.equal(flag.cloth.rotation.x, 0); assert.equal(flag.cloth.rotation.y, 0);
   assert.equal(typeof flag.cloth.userData.updateFlag, 'function');
   assert.throws(() => flag.update(NaN), RangeError);
+  assert.throws(() => flag.update(0, 1.1), RangeError);
 });
 
 test('north sandbag positions register real MG profiles without changing the roof AA', () => {
