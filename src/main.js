@@ -3115,12 +3115,13 @@ function renderConstruction() {
 function switchMember(index) {
   if (index === current || !allies[index] || allies[index].health <= 0 ||
     nanjingCampaignMode && allies[index].tactics.nanjingFerry?.phase === 'evacuated') return;
-  if (allies[current]?.dying || allies[current]?.blastReaction) {
-    if (!allies[current]?.dying) toast('暂时无法换人');
-    return;
-  }
-  if (allies[current]?.health > 0 && allies[current].fatalFall) {
-    return;
+  const previous = allies[current];
+  if (previous?.health > 0) {
+    if (previous.dying || previous.blastReaction) {
+      if (!previous.dying) toast('暂时无法换人');
+      return;
+    }
+    if (previous.fatalFall) return;
   }
   interruptGrenade(allies[current]);
   clearControlInputs();
@@ -3652,7 +3653,9 @@ function finishActorDeath(actor, source) {
         // cannot perform twenty dense collision searches in the same callback.
         actor.model.visible = false;
         actor.casualtyQueued = true;
-        corpsePresentationQueue.push({ actor, time, motion: actor.nativeMotion ? sampleNraMotion(actor) : null });
+        corpsePresentationQueue.push({ actor, time, falling: blastCasualty(actor),
+          motion: actor.nativeMotion ? sampleNraMotion(actor) : null });
+        actor.blastReaction = null;
       } else {
         const ferry = nanjingCampaignMode && world.ferries.find(ferry =>
           ferry.userData.ferryId === actor.tactics.nanjingFerry?.ferryId);
@@ -3703,17 +3706,20 @@ function prepareNextCorpsePresentation() {
     const dropSide = actor.tactics.id % 2 ? .65 : -.65, c = Math.cos(actor.heading), s = Math.sin(actor.heading);
     const drop = circleBlocked(actor.position.x + dropSide * c, actor.position.z - dropSide * s, .12,
       movementObstacles(actor.position.x, actor.position.z)) ? [0, .05, 0] : [dropSide, .05, 0];
-    actor.casualty = createCasualtyState(actor, pending.time, pending.motion, { drop });
+    actor.casualty = pending.falling
+      ? Object.freeze({ ...pending.falling, time: pending.time + pending.falling.time, retainGun: false })
+      : createCasualtyState(actor, pending.time, pending.motion, { drop });
     const factory = actor.team === 'friendly' ? nraCharacter : ijaCharacter;
     const precisePlacement = !mountainAmbushMode || preciseCasualtyPlacement(actor.position, camera.position,
       aiDecisionView.intersects(actor.position, 2));
-    if (factory && actor.nativeMotion && precisePlacement) {
+    if (factory && actor.nativeMotion && precisePlacement && !pending.falling) {
       actor.casualty = placeCasualty(actor, actor.casualty, (variant, retain) => factory.casualtyBounds(variant, retain),
         (point, radius, height) => circleBlocked(point.x, point.z, radius,
           movementObstacles(point.x, point.z), point.y, height));
       if (actor.casualty.wallLimited) console.warn(`No fully clear falling path for ${actor.id}; using a bounded compact collapse`);
     }
     corpses.set(actor.id, actor);
+    if (factory) groundBlood.queue(actor);
     return true;
   }
   return false;
