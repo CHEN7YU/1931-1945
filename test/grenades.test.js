@@ -196,3 +196,16 @@ test('the actual vehicle blast policy leaves tanks immune to grenades but applie
   assert.equal(tank.health, Math.max(0, original - damage));
   assert.ok(result.damage > 0 && result.destroyed);
 });
+
+test('explosive packs safely apply blast damage to unarmed transport trucks', () => {
+  const registry = createEntityRegistry();
+  registerUnit(registry, { id: 'convoy-unit' });
+  const truck = createVehicleEntity(registry, { id: 'truck', unitId: 'convoy-unit', team: 'enemy', type: 'truck',
+    position: { x: 0, y: 0, z: 0 } });
+  const blast = { x: 1.1, y: .1, z: 0 };
+  const damage = throwableVehicleDamage('explosive-pack', source(), truck, blast, () => true);
+  assert.ok(damage > 0);
+  const result = damageVehicleEntity(registry, truck, damage);
+  assert.equal(result.destroyed, true);
+  assert.equal(truck.health, 0);
+});

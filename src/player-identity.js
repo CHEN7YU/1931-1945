@@ -24,7 +24,7 @@ export const PLAYER_UNIT_OPTIONS = Object.freeze({
     custom,
   ]),
 });
-const mapId = id => id === 'taierzhuang-streets' ? 'taierzhuang-fort' : id;
+const mapId = id => ['taierzhuang-streets', 'mountain-ambush'].includes(id) ? 'taierzhuang-fort' : id;
 export function playerUnitOptions(campaignId) {
   const options = PLAYER_UNIT_OPTIONS[mapId(campaignId)];
   if (!options) throw new RangeError(`No playable unit selection for ${campaignId}`);

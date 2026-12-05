@@ -39,6 +39,15 @@ test('genuinely unarmed sappers never acquire, reload or advance a hidden regist
   assert.throws(() => advanceOwnedWeapons(registry, 1, 2, false, true), /Unarmed soldier/);
 });
 
+test('unarmed transport trucks are valid vehicle entities and do not enter weapon simulation', () => {
+  const registry = createEntityRegistry();
+  registerUnit(registry, { id: 'convoy', type: 'infantry', team: 'enemy' });
+  const truck = createVehicleEntity(registry, { id: 'truck-1', unitId: 'convoy', type: 'truck', team: 'enemy',
+    position: { x: 0, y: 0, z: 0 } });
+  assert.equal(truck.weapon, null);
+  assert.deepEqual(advanceOwnedWeapons(registry, .1, .1, false, false), []);
+});
+
 test('only the selected equipped personal rifle advances; cues identify its actual soldier and weapon', () => {
   const { registry, actors } = fixture();
   assert.deepEqual(advanceOwnedWeapons(registry, .15, .15, true), [

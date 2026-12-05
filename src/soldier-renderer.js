@@ -46,6 +46,23 @@ export function createSoldierRenderer(scene, camera, capacity = 330) {
     return groups.get(key);
   };
   return {
+    async prepare(renderer, profiles) {
+      if (!renderer?.compileAsync || !Array.isArray(profiles) || !profiles.length)
+        throw new TypeError('Procedural soldier preparation requires a renderer and explicit force profiles');
+      for (const profile of profiles) {
+        if (typeof profile?.friendly !== 'boolean' || !Array.isArray(profile.weapons) || !profile.weapons.length)
+          throw new TypeError('Procedural soldier preparation requires team and weapon profiles');
+        for (const detail of ['near', 'far']) for (const weapon of profile.weapons) {
+          if (typeof weapon !== 'string' || !weapon) throw new TypeError('Procedural soldier weapon profile is invalid');
+          groupFor(profile.friendly, detail, weapon);
+        }
+      }
+      await renderer.compileAsync(scene, camera);
+      for (const group of groups.values()) for (const mesh of group.parts) {
+        mesh.visible = false; mesh.count = 0;
+      }
+      return { groups: groups.size, batches: [...groups.values()].reduce((sum, group) => sum + group.parts.length, 0) };
+    },
     update(actors, preset, now, controlledId = null, separateViewId = null, renderVisible = true) {
       camera.updateMatrixWorld();
       projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);

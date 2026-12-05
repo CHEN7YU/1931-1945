@@ -3,6 +3,7 @@ export function createCampaignPresentation(doc = document) {
   const loadingWall = doc.getElementById('loading-photo-wall');
   const previews = [...doc.querySelectorAll('[data-campaign-preview]')];
   const deployment = doc.getElementById('deployment-campaign-context');
+  const deviceNotices = [...doc.querySelectorAll('[data-campaign-device-notice]')];
   if (!menu || !menuWall || !loadingWall || !deployment || previews.length !== 2)
     throw new Error('Campaign presentation requires menu, loading and deployment previews');
   const failures = new Set(), images = [...doc.querySelectorAll('[data-campaign-image]')];
@@ -22,6 +23,7 @@ export function createCampaignPresentation(doc = document) {
     delete menu.dataset.campaignSelected;
     menuWall.hidden = loadingWall.hidden = false;
     for (const preview of previews) preview.hidden = true;
+    for (const notice of deviceNotices) { notice.hidden = true; notice.textContent = ''; }
     deployment.hidden = true;
   };
   reset();
@@ -39,6 +41,10 @@ export function createCampaignPresentation(doc = document) {
         image.parentElement.querySelector('[data-campaign-image-status]').hidden = true;
       }
       for (const name of doc.querySelectorAll('[data-campaign-name]')) name.textContent = campaign.name;
+      for (const notice of deviceNotices) {
+        notice.textContent = campaign.deviceNotice ?? '';
+        notice.hidden = !campaign.deviceNotice;
+      }
       for (const goals of doc.querySelectorAll('[data-campaign-goals]')) goals.replaceChildren(...campaign.goals.map(goal => {
         const item = doc.createElement('li'); item.textContent = goal; return item;
       }));

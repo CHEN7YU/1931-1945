@@ -10,7 +10,7 @@ export function friendlyAIFormationName(campaignId, playerUnitName, index) {
   if (!Number.isInteger(index) || index < 1) throw new RangeError('AI formation index must be positive');
   if (campaignId === 'sihang') return PLAYER_UNIT_OPTIONS.sihang[0].name;
   const normalize = name => name.replace(/^国民革命军/, '').split('·')[0].replace(/\s/g, '');
-  const options = PLAYER_UNIT_OPTIONS[campaignId === 'taierzhuang-streets' ? 'taierzhuang-fort' : campaignId];
+  const options = PLAYER_UNIT_OPTIONS[['taierzhuang-streets', 'mountain-ambush'].includes(campaignId) ? 'taierzhuang-fort' : campaignId];
   if (!options) throw new RangeError(`Unknown campaign formations: ${campaignId}`);
   const available = options.filter(unit => unit.id !== 'custom' && normalize(unit.name) !== normalize(playerUnitName));
   return available[(index - 1) % available.length].name;
@@ -18,7 +18,7 @@ export function friendlyAIFormationName(campaignId, playerUnitName, index) {
 
 export function soldierRoleLabel(actor) {
   return { mortarman: '迫击炮手', 'grenade-discharger': '掷弹筒手', sniper: '狙击手', 'machine-gunner': '机枪手',
-    rifleman: '步枪手', tanker: '车组', pilot: '飞行员' }[actor.role] ?? actor.role;
+    demolition: '爆破手', rifleman: '步枪手', tanker: '车组', pilot: '飞行员' }[actor.role] ?? actor.role;
 }
 
 export function campaignUnitName(unit) {

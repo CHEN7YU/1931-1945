@@ -53,12 +53,15 @@ test('sustained overload reduces work, isolated stalls do not, and smooth recove
   assert.equal(control.snapshot.level, 0);
 });
 
-test('visible, nearby, and player-targeting soldiers immediately retain normal decision frequency', () => {
+test('the immediate 20m fight and player threats stay full rate while all distant decisions use the pressure tier', () => {
   const control = pressured(), observer = { x: 0, y: 0, z: 0 };
   for (const kind of ['sensor', 'path', 'cover', 'posture']) {
     assert.ok(control.intervalFor(kind, { x: 100, y: 0, z: 0 }, observer, false) > 0);
-    assert.equal(control.intervalFor(kind, { x: 100, y: 0, z: 0 }, observer, true), 0);
-    assert.equal(control.intervalFor(kind, { x: 40, y: 0, z: 0 }, observer, false), 0);
+    assert.ok(control.intervalFor(kind, { x: 100, y: 0, z: 0 }, observer, true) > 0);
+    assert.equal(control.intervalFor(kind, { x: 100, y: 0, z: 0 }, observer, true),
+      control.intervalFor(kind, { x: 100, y: 0, z: 0 }, observer, false));
+    assert.equal(control.intervalFor(kind, { x: 20, y: 0, z: 0 }, observer, false), 0);
+    assert.ok(control.intervalFor(kind, { x: 20.01, y: 0, z: 0 }, observer, true) > 0);
     assert.equal(control.intervalFor(kind, { x: 100, y: 0, z: 0 }, observer, false, true), 0);
   }
 });

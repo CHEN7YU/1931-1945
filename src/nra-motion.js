@@ -32,6 +32,22 @@ function sample(track, time) {
 const validPosition = position => position && ['x', 'y', 'z'].every(axis => Number.isFinite(position[axis]));
 const cycleFraction = phase => ((phase % 1) + 1) % 1;
 const eyeSamples = new WeakMap();
+export const NATIVE_MOTION_CADENCE = Object.freeze({ nearDistance: 20, farDistance: 40, midHz: 15, farHz: 8 });
+
+export function nativeMotionCadenceStep(actor, dt, observer) {
+  const motion = actor?.nativeMotion;
+  if (!motion || !Number.isFinite(dt) || dt < 0 || !validPosition(actor.position) || !validPosition(observer) ||
+    !Number.isFinite(motion.deferredSeconds) || motion.deferredSeconds < 0)
+    throw new RangeError('Native motion cadence requires an owned motion, finite step and observer');
+  const distance = Math.hypot(actor.position.x - observer.x, actor.position.z - observer.z);
+  const interval = distance > NATIVE_MOTION_CADENCE.farDistance ? 1 / NATIVE_MOTION_CADENCE.farHz
+    : distance > NATIVE_MOTION_CADENCE.nearDistance ? 1 / NATIVE_MOTION_CADENCE.midHz : 0;
+  motion.deferredSeconds += dt;
+  if (interval && motion.deferredSeconds + 1e-9 < interval) return 0;
+  const elapsed = motion.deferredSeconds;
+  motion.deferredSeconds = 0;
+  return elapsed;
+}
 
 const smoothSpeed = (speed, start, end) => {
   const t = Math.max(0, Math.min(1, (speed - start) / (end - start)));
@@ -118,6 +134,7 @@ export function createNraMotion(profile, actor) {
     fireLean: Math.sin(seed * 11.7) > .3 ? .035 + .07 * Math.sin(seed * 5.3) ** 2 : 0,
     legLift: .55 + .3 * Math.sin(seed * 17.3) ** 2,
     posture: Object.fromEntries(Object.keys(FIRING_POSES).map(pose => [pose, 0])),
+    deferredSeconds: 0,
     idleTime: seed * .7, strideScale: 1 + .07 * Math.sin(seed * 3.1), speed: 0, weight: 0, distance: seed / 2.5,
     gaitCharge: 0, gaitAim: 0, gaitCycles: seed / 2.5 / profile.strideMeters, phaseDistance: seed / 2.5,
     position: { x: actor.position.x, z: actor.position.z },
@@ -129,9 +146,13 @@ export function createNraMotion(profile, actor) {
 export function advanceNraMotion(actor, dt) {
   const motion = actor.nativeMotion;
   if (!motion || !Number.isFinite(dt) || dt < 0 || !validPosition(actor.position) ||
-    !Number.isFinite(actor.locomotion?.speed) || actor.locomotion.speed < 0) {
+    !Number.isFinite(actor.locomotion?.speed) || actor.locomotion.speed < 0 ||
+    !Number.isFinite(motion.deferredSeconds) || motion.deferredSeconds < 0) {
     throw new Error('Native motion requires owned finite gait, speed and simulation time');
   }
+  // Direct/controlled updates flush time retained by a previous distant-AI cadence.
+  dt += motion.deferredSeconds;
+  motion.deferredSeconds = 0;
   if (dt === 0) return;
   const traveled = Math.hypot(actor.position.x - motion.position.x, actor.position.z - motion.position.z);
   const measuredSpeed = traveled / dt;

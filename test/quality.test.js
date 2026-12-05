@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createQualitySettings, qualityProfile } from '../src/quality.js';
+import { createQualitySettings, historicalForceDetailLimit, qualityProfile } from '../src/quality.js';
 
 test('high/low profiles cap actual DPR, shadow resolution and smoke counts independently', () => {
   assert.deepEqual(qualityProfile('high', 2, 8192), { pixelRatioCap: 1.6, pixelRatio: 1.6, shadowSize: 4096, smokeBudget: 30 });
@@ -13,6 +13,15 @@ test('invalid graphics presets and capabilities are reported rather than silentl
   assert.throws(() => qualityProfile('ultra', 1, 4096), RangeError);
   assert.throws(() => qualityProfile('high', NaN, 4096), RangeError);
   assert.throws(() => qualityProfile('low', 1, 0), RangeError);
+});
+
+test('mountain ambush never exceeds six complete historical skeletons across both forces', () => {
+  assert.equal(historicalForceDetailLimit(0, true), 2);
+  assert.equal(historicalForceDetailLimit(1, true), 2);
+  assert.equal(historicalForceDetailLimit(2, true), 1);
+  assert.equal(historicalForceDetailLimit(3, true), 1);
+  assert.equal(historicalForceDetailLimit(0, false), undefined);
+  assert.throws(() => historicalForceDetailLimit(4, true), RangeError);
 });
 
 test('saved graphics settings apply on construction without first allocating the default high profile', () => {
@@ -53,10 +62,10 @@ test('automatic levels reduce actual pixels and optional effects while preservin
   const manual = settings.snapshot.requested;
   settings.setAutomaticLevel(1);
   assert.equal(settings.snapshot.pixelRatio, 1);
-  assert.equal(settings.snapshot.shadowSize, 1024);
+  assert.equal(settings.snapshot.shadowSize, 4096);
   settings.setAutomaticLevel(2);
   assert.equal(settings.snapshot.pixelRatio, .8);
-  assert.equal(settings.snapshot.shadowsEnabled, false);
+  assert.equal(settings.snapshot.shadowsEnabled, true, 'automatic pressure relief cannot recompile every shadowed material');
   settings.setAutomaticLevel(3);
   assert.equal(settings.snapshot.pixelRatio, .6);
   assert.equal(settings.snapshot.visibleSmoke, 0);

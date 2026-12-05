@@ -46,8 +46,8 @@ const $ = id => document.getElementById(id);
 function openInitialDeployment() {
   menuMusic.setState('deployment');
   const campaign = campaignById(selector.value);
-  if (campaign.locked || campaign.hidden) throw new RangeError('该战役尚未开放');
-  campaignPresentation.select(campaign);
+  if (campaign.locked || campaign.hidden && campaign.id !== 'mountain-ambush') throw new RangeError('该战役尚未开放');
+  if (campaign.preview) campaignPresentation.select(campaign);
   $('initial-identity-slot').hidden = false;
   playerIdentity.show(campaign, $('initial-identity-slot'));
   $('deployment-campaign-context').hidden = false;
@@ -91,8 +91,15 @@ function campaignStep() {
   squadStep.hidden = true;
   confirmCampaign.hidden = false;
 }
+function showCampaignDeviceNotice(campaign) {
+  const notice = $('campaign-device-notice');
+  notice.textContent = campaign.deviceNotice ?? '';
+  notice.hidden = !campaign.deviceNotice;
+  notice.dataset.input = campaign.deviceSupport ?? 'unspecified';
+  notice.dataset.touchDevice = String(matchMedia('(hover: none), (pointer: coarse)').matches);
+}
 confirmCampaign.addEventListener('click', () => {
-  if (!loaded && ['nanjing', 'sihang'].includes(selector.value)) {
+  if (!loaded && ['nanjing', 'sihang', 'mountain-ambush'].includes(selector.value)) {
     menuMusic.prepareNavigation();
     const url = new URL(location.href); url.searchParams.set('campaign', selector.value); location.assign(url); return;
   }
@@ -108,13 +115,18 @@ for (const campaign of SELECTABLE_CAMPAIGNS) {
   selector.append(option);
 }
 const requestedCampaign = params.get('campaign') ? campaignById(params.get('campaign')) : DEFAULT_CAMPAIGN;
-selector.value = requestedCampaign.locked || requestedCampaign.hidden ? DEFAULT_CAMPAIGN.id : requestedCampaign.id;
+if (requestedCampaign.id === 'mountain-ambush') {
+  const option = document.createElement('option'); option.value = requestedCampaign.id;
+  option.textContent = `${requestedCampaign.name} / ${requestedCampaign.year} · 隐藏测试`;
+  selector.append(option); selector.value = requestedCampaign.id;
+} else selector.value = requestedCampaign.locked || requestedCampaign.hidden ? DEFAULT_CAMPAIGN.id : requestedCampaign.id;
 function selectCampaign(id) {
   const campaign = campaignById(id);
   if (campaign.locked || campaign.hidden) throw new RangeError('This campaign is not available in the launcher');
   selector.value = id;
   campaignStep();
   document.getElementById('campaign-description').textContent = campaign.description;
+  showCampaignDeviceNotice(campaign);
   $('campaign-history').textContent = campaign.history;
   $('campaign-goals').replaceChildren(...campaign.goals.map(goal => {
     const item = document.createElement('li'); item.textContent = goal; return item;
@@ -137,7 +149,15 @@ for (const button of document.querySelectorAll('.squad-choice')) button.addEvent
     choice.setAttribute('aria-pressed', String(choice === button));
   }
 });
-selectCampaign(selector.value);
+if (requestedCampaign.id === 'mountain-ambush') {
+  document.getElementById('campaign-description').textContent = requestedCampaign.description;
+  showCampaignDeviceNotice(requestedCampaign);
+  $('campaign-history-panel').hidden = !requestedCampaign.history;
+  $('campaign-history').textContent = requestedCampaign.history ?? '';
+  $('campaign-goals').replaceChildren(...requestedCampaign.goals.map(goal => {
+    const item = document.createElement('li'); item.textContent = goal; return item;
+  }));
+} else selectCampaign(selector.value);
 loading.hidden = true; menu.hidden = false;
 $('confirm-identity').addEventListener('click', async event => {
   event.stopImmediatePropagation();
@@ -164,10 +184,10 @@ deploy.addEventListener('click', event => {
   openInitialDeployment();
 });
 // Existing diagnostic URLs intentionally bypass the campaign launcher.
-if (params.has('benchmark') || ['nanjing', 'sihang'].includes(params.get('campaign'))) {
-  if (['nanjing', 'sihang'].includes(params.get('campaign'))) {
+if (params.has('benchmark') || ['nanjing', 'sihang', 'mountain-ambush'].includes(params.get('campaign'))) {
+  if (['nanjing', 'sihang', 'mountain-ambush'].includes(params.get('campaign'))) {
     const campaign = campaignById(params.get('campaign'));
-    campaignPresentation.select(campaign);
+    if (campaign.preview) campaignPresentation.select(campaign);
     playerIdentity.show(campaign, $('selected-identity-slot'));
   }
   squadStep.hidden = false; confirmCampaign.hidden = true;

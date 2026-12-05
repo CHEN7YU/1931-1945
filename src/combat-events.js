@@ -56,7 +56,7 @@ export function createCombatEvents() {
         if (automatic) payload.automatic = true;
         if (muzzle && !payload.end) throw new Error('Muzzle feedback requires a shot direction');
       } else if (type === 'impact') {
-        const kind = data.kind ?? null;
+        const kind = data.kind === 'metal' ? 'generic' : data.kind ?? null;
         if (![null, 'stone', 'soil', 'wood', 'generic'].includes(kind)) throw new RangeError('Invalid impact material');
         payload = { source, position: point(data.position), kind, normal: kind ? point(data.normal) : null };
       } else if (type === 'explosion') {

@@ -1,5 +1,5 @@
-export const AI_DECISION_STEP_LIMITS = Object.freeze({ sensor: 12, cover: 1, posture: 4, path: 4 });
-export const AI_DECISION_FRAME_LIMITS = Object.freeze({ sensor: 24, cover: 2, posture: 8, path: 8 });
+export const AI_DECISION_STEP_LIMITS = Object.freeze({ sensor: 8, cover: 1, posture: 2, path: 2 });
+export const AI_DECISION_FRAME_LIMITS = Object.freeze({ ...AI_DECISION_STEP_LIMITS });
 const PRIORITY_SECONDS = .75;
 
 export function aiDecisionPriority(position, observer, inView) {

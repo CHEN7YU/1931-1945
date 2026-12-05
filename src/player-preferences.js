@@ -7,8 +7,10 @@ let sharedPreferences = null;
 export function getPlayerPreferences() { return sharedPreferences ??= createPlayerPreferences(); }
 const motionValues = [0, .35, 1];
 export function defaultPreferences() {
+  const effects = Object.fromEntries(QUALITY_EFFECTS.map(effect => [effect, true]));
+  effects.grain = false;
   return { mouseSensitivity: 1, aimSensitivity: 1, motionStrength: 1, tankCrushing: true, audio: defaultAudioSettings(),
-    quality: { preset: 'high', effects: Object.fromEntries(QUALITY_EFFECTS.map(effect => [effect, true])) } };
+    quality: { preset: 'low', effects } };
 }
 
 export function validatePreferences(value) {

@@ -21,6 +21,7 @@ import { createUniformReferencePose, createRemadeUniformGeometry, createRemadeUn
 import { createOfficerAppearance } from './officer-appearance.js';
 import { nativeSupportWeaponPresentation } from './native-weapon-presentation.js';
 import { createSupportWeaponPose } from './support-weapon-pose.js';
+import { createRifleState } from './rifle-action.js';
 
 export function configureNraTexture(texture, id) {
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -175,6 +176,13 @@ export async function loadNraCharacter(walkHeightAt = walkHeight) {
     createView,
     createGrenadeHand: side => createNraGrenadeHand(normalized, side, { fullArm: true }),
     createWeaponHand: side => createNraGrenadeHand(normalized, side, { fullArm: true, weaponRig: true }),
+    prepareVariants({ weaponModel = 'rifle', officer: officerEnabled = false, appearance: preparedAppearance = null } = {}) {
+      appearance.apply(preparedAppearance);
+      officer.restore();
+      officer.apply({ team: 'friendly', index: officerEnabled ? 0 : 1, formation: { memberCount: 1 } });
+      syncWorldWeapon(gun, createRifleState(weaponModel));
+      root.visible = true;
+    },
     bind(id) {
       supportPose.reset();
       officer.restore();

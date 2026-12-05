@@ -8,6 +8,7 @@ import { attackCategory } from './battle-stats.js';
 import { headingError } from './ai-turning.js';
 import { createTraversal } from './infantry-traversal.js';
 import { createWeaponMount } from './weapon-mount.js';
+import { TRANSPORT_TRUCK } from './transport-truck-model.js';
 
 const copyPosition = position => position.clone ? position.clone() : { ...position };
 const stanceHeights = Object.freeze({ standing: 1.67, crouched: 1.05, prone: .45 });
@@ -81,14 +82,14 @@ export function registerSoldier(registry, actor) {
 
 export function createVehicleEntity(registry, { id, unitId, type, position, team, variant = null }) {
   if (typeof id !== 'string' || !id || !position || !['x', 'y', 'z'].every(axis => Number.isFinite(position[axis])) ||
-    !['tank', 'plane'].includes(type) || (variant !== null && (variant !== CHI_HA.id || type !== 'tank' || team !== 'enemy')) ||
+    !['tank', 'plane', 'truck'].includes(type) || (variant !== null && (variant !== CHI_HA.id || type !== 'tank' || team !== 'enemy')) ||
     registry.vehicles.has(id) || !registry.units.has(unitId)) throw new Error(`Invalid vehicle: ${id}`);
-  const settings = variant === CHI_HA.id ? CHI_HA : TYPES[type];
-  const seats = variant === CHI_HA.id ? CHI_HA_SEATS : type === 'tank' ? TANK_SEATS : [{ role: 'pilot', label: '飞行员', eyeHeight: 1.67, canFire: true }];
+  const settings = type === 'truck' ? TRANSPORT_TRUCK : variant === CHI_HA.id ? CHI_HA : TYPES[type];
+  const seats = type === 'truck' ? [] : variant === CHI_HA.id ? CHI_HA_SEATS : type === 'tank' ? TANK_SEATS : [{ role: 'pilot', label: '飞行员', eyeHeight: 1.67, canFire: true }];
   const vehicle = { id, unitId, team, type, variant, position: copyPosition(position), health: settings.health, maxHealth: settings.health, heading: 0, pitch: 0, roll: 0,
     turretYaw: 0, turretPitch: 0, throttle: 1, outsideTime: 0, speed: 0, trackDistance: 0, crewLossLevel: 0, crewIds: [],
     seats: seats.map((seat, index) => ({ ...seat, id: `${id}:seat-${index}`, occupantId: null, viewYaw: 0, viewPitch: 0 })),
-    weapon: registerWeapon(registry, { ammo: settings.magazine, nextShot: 0, reloadUntil: 0,
+    weapon: type === 'truck' ? null : registerWeapon(registry, { ammo: settings.magazine, nextShot: 0, reloadUntil: 0,
       ...(variant === CHI_HA.id ? { settings } : {}) }, `${id}:primary`, id, type) };
   if (variant === CHI_HA.id) vehicle.machineGuns = CHI_HA_MG_MOUNTS.map(mount =>
     registerWeapon(registry, { mount: mount.id, settings: CHI_HA_MG, ammo: CHI_HA_MG.magazine,
@@ -302,9 +303,10 @@ export function createControlView(registry) {
 
 export function vehicleCollider(vehicle) {
   const chiHa = vehicle.variant === CHI_HA.id;
-  return { id: vehicle.id, oriented: true, cx: vehicle.position.x, cz: vehicle.position.z, hx: chiHa ? CHI_HA.width / 2 : 1.85, hz: chiHa ? CHI_HA.length / 2 : 2.5,
+  const truck = vehicle.type === 'truck';
+  return { id: vehicle.id, oriented: true, cx: vehicle.position.x, cz: vehicle.position.z, hx: truck ? TRANSPORT_TRUCK.width / 2 : chiHa ? CHI_HA.width / 2 : 1.85, hz: truck ? TRANSPORT_TRUCK.length / 2 : chiHa ? CHI_HA.length / 2 : 2.5,
     angle: vehicle.heading, cos: Math.cos(vehicle.heading), sin: Math.sin(vehicle.heading),
-    minX: vehicle.position.x - 3.2, maxX: vehicle.position.x + 3.2, minZ: vehicle.position.z - 3.2, maxZ: vehicle.position.z + 3.2, height: chiHa ? CHI_HA.height : 2.4 };
+    minX: vehicle.position.x - 3.2, maxX: vehicle.position.x + 3.2, minZ: vehicle.position.z - 3.2, maxZ: vehicle.position.z + 3.2, height: truck ? TRANSPORT_TRUCK.height : chiHa ? CHI_HA.height : 2.4 };
 }
 
 export function groundExit(vehicle, clear, height) {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { prewarmObject3D } from './render-prewarm.js';
 import { createNraMotion, sampleNraMotion, sampleNraPhase, syncNativeAimGoal, nativeGaitParameters, nativeTravelLean, nativePoseIntent, nativeGaitDrop } from './nra-motion.js';
 import { createRifleState } from './rifle-action.js';
 import { createNraAtlas, mergeNraPoseWork } from './nra-atlas.js';
@@ -473,9 +474,24 @@ function* createNraForceRendererWork(scene, camera, template, capacity, { team, 
         await yieldStartupTask();
         weaponGroupFor(weapon, true);
       }
-      await yieldStartupTask();
-      await renderer.compileAsync(scene, camera);
+      const detailedWeapons = team === 'enemy' ? ['rifle', 'sniper', 'type11'] : ['rifle', 'sniper', 'zb26'];
+      slots.forEach((slot, index) => slot.view.prepareVariants?.({
+        weaponModel: detailedWeapons[index % detailedWeapons.length],
+        officer: index >= detailedWeapons.length,
+        appearance: team === 'friendly' && index % 2 ? { uniform: 'B' } : null,
+      }));
+      // Warm each complete skeleton separately. When all six detailed views and
+      // the much larger instanced pose atlas share one prewarm frustum, small
+      // officer/LMG parts can be omitted from the driver's actual draw list and
+      // still stall the first nearby combat frame.
       for (const slot of slots) slot.view.root.visible = false;
+      for (const slot of slots) {
+        await yieldStartupTask();
+        await prewarmObject3D(renderer, scene, camera, slot.view.root);
+      }
+      await yieldStartupTask();
+      await prewarmObject3D(renderer, scene, camera, root);
+      for (const slot of slots) slot.view.bind(null);
     },
     remove(actors) {
       const ids = new Set(actors.map(actor => actor.id));
@@ -485,9 +501,11 @@ function* createNraForceRendererWork(scene, camera, template, capacity, { team, 
         slot.actorId = null; slot.view.bind(null);
       }
     },
-    update(actors, now, controlledId, preset, { detailLimit = null } = {}) {
+    update(actors, now, controlledId, preset, { detailLimit = null, corpseCoarseDistance = null } = {}) {
       if (detailLimit !== null && (!Number.isInteger(detailLimit) || detailLimit < 0 || detailLimit > 6))
         throw new RangeError('Invalid native presentation detail limit');
+      if (corpseCoarseDistance !== null && (!Number.isFinite(corpseCoarseDistance) || corpseCoarseDistance < 0))
+        throw new RangeError('Invalid corpse coarse-presentation distance');
       const nextCoarseIds = new Set();
       for (const attachment of optionalAttachments) attachment.update?.(now);
       excludedIds.clear(); tiers.clear();
@@ -613,9 +631,11 @@ function* createNraForceRendererWork(scene, camera, template, capacity, { team, 
             matrix.elements[12] += actor.casualty.offset.x * Math.sqrt(deathProgress);
             matrix.elements[14] += actor.casualty.offset.z * Math.sqrt(deathProgress);
           }
+          const settledMissionCorpse = dead && deathElapsed === 1 && corpseCoarseDistance !== null &&
+            distance > corpseCoarseDistance;
           const coarse = lodReady && !bank.rifleAction && !bank.supportSamples && !(bank.shieldWalk && pose.weight > .001) &&
             !actor.nativeMotion.postureTransition && (!dead || deathElapsed === 1) &&
-            useDistantPose(camera, distance, coarseIds.has(actor.id), preset);
+            (settledMissionCorpse || useDistantPose(camera, distance, coarseIds.has(actor.id), preset));
           const installing = sihangShieldInstalling(actor);
           const weapons = installing || nativeSupportWeaponPresentation(actor) ? null
             : weaponGroupFor(sword ? 'dadao' : actor.rifle.model ?? 'rifle', coarse);

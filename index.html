@@ -71,6 +71,7 @@
         <div class="panel-heading"><span>作战部署</span><span class="index">01</span></div>
         <label class="campaign-label" for="campaign-choice">战役阶段 <select id="campaign-choice"></select></label>
         <p id="campaign-description" class="map-description"></p>
+        <p id="campaign-device-notice" class="campaign-device-notice" data-campaign-device-notice role="note" hidden></p>
         <section id="campaign-history-panel" class="campaign-intel" aria-labelledby="campaign-history-title">
           <h2 id="campaign-history-title">战役背景</h2>
           <p id="campaign-history"></p>
@@ -208,7 +209,8 @@
           <figure><img data-campaign-image alt="" width="1280" height="720" decoding="async" />
             <p data-campaign-image-status role="status" hidden></p>
             <figcaption data-campaign-name></figcaption></figure>
-          <div><strong>本关作战目标</strong><ol data-campaign-goals></ol></div>
+          <div><strong>本关作战目标</strong><ol data-campaign-goals></ol>
+            <p class="campaign-device-notice" data-campaign-device-notice role="note" hidden></p></div>
         </section>
         <div id="battle-summary"></div>
         <section id="battle-results" hidden aria-labelledby="battle-results-title">
@@ -216,6 +218,11 @@
           <p id="result-player-score"></p>
           <div id="result-casualties"></div>
           <small>本局累计，包含增援；撤离与逃脱不计阵亡。负伤者后续阵亡仅计入阵亡。</small>
+          <div id="mountain-balance-tools" class="mountain-balance-tools" hidden>
+            <button id="mountain-balance-copy" type="button" class="text-button">复制山道伏击平衡记录</button>
+            <p id="mountain-balance-copy-status" role="status">记录只保存在本浏览器，不会自动上传。</p>
+            <textarea id="mountain-balance-export" readonly spellcheck="false" hidden aria-label="可手动复制的山道伏击平衡记录"></textarea>
+          </div>
           <details><summary>玩家与各小队击杀明细</summary><div id="result-squad-scores"></div></details>
         </section>
         <div id="initial-identity-slot" hidden></div>
@@ -234,6 +241,7 @@
         <button id="confirm-identity" class="primary-button" hidden>下一步 · 选择小队与阵地 <span>↗</span></button>
         <button id="confirm-deploy" class="primary-button" hidden disabled>选择小队后出击 <span>↗</span></button>
         <button id="resume" class="primary-button">继续作战 <span>↗</span></button>
+        <button id="retry-mission" class="primary-button" hidden>重新挑战本关 <span>↻</span></button>
         <details id="pause-settings" class="pause-settings">
           <summary>设置 · 操作、声音与画面</summary>
           <label><input type="checkbox" data-performance-diagnostics /> 发送测试性能诊断</label>

@@ -36,6 +36,9 @@
 .casualty-table tr[data-team=enemy] { color: #efc0b4; }
 #result-squad-scores { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
 #battle-results > small { color: #b3c0a8; font-size: 10px; }
+.mountain-balance-tools { margin: 10px 0; padding: 9px; border: 1px solid #596653; background: #172019cc; }
+.mountain-balance-tools p { margin: 6px 0 0; color: #b3c0a8; font-size: 10px; }
+.mountain-balance-tools textarea { box-sizing: border-box; width: 100%; min-height: 150px; margin-top: 8px; resize: vertical; }
 @media(max-width:800px) { .player-unit-cards { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 .fullscreen-status { position: fixed; right: 20px; top: 70px; z-index: 20; max-width: min(420px,calc(100vw - 40px)); padding: 10px 14px; background: #20271bf2; border: 1px solid var(--gold); font-size: 12px; line-height: 1.6; }
 .campaign-intel { border-top: 1px solid var(--border); margin: 12px 0; padding-top: 2px; }
@@ -131,6 +134,7 @@
 .build-version,.dialog .build-version{font:12px/1.5 monospace;color:#d0d5c7;margin:12px 0 0;text-align:center;overflow-wrap:anywhere;user-select:text;cursor:text}
 #fatal{z-index:20}#fatal-details{display:block;width:100%;height:160px;margin-top:8px;padding:10px;box-sizing:border-box;resize:vertical;background:#131c16;color:#d0d5c7;border:1px solid var(--border);font:11px/1.5 monospace;user-select:text}#fatal-message{overflow-wrap:anywhere}
 .control-preferences{border:1px solid var(--border);margin:16px 0 0;padding:12px;font-size:11px;color:#c3cab5}.control-preferences legend,.control-preferences summary{color:var(--gold)}.control-preferences summary{cursor:pointer}.control-preferences label{display:block;margin-top:12px}.control-preferences output{float:right;font-variant-numeric:tabular-nums}.control-preferences input[type=range]{display:block;width:100%;margin:8px 0;accent-color:var(--gold)}.control-preferences small{display:block;clear:both;font-size:10px;line-height:1.7;color:#aeb89f}.control-preferences .text-button{font-size:10px;padding:12px 0 0;letter-spacing:0}.menu-controls{margin-top:10px;padding:8px 10px}.preferences-status,.dialog .preferences-status{font-size:10px;line-height:1.6;margin:8px 0;color:#aeb89f}.preferences-status.preferences-warning{color:#efc484}
+.campaign-device-notice{margin:8px 0 14px;padding:9px 11px;border-left:3px solid #cfb278;background:#cfb27812;color:#e3c88e;font-size:10px;line-height:1.65}.deployment-campaign-context .campaign-device-notice{margin:7px 0 0;font-size:9px}
 .pause-settings{margin-top:14px;border:1px solid var(--border);padding:10px 12px}.pause-settings>summary{cursor:pointer;color:var(--gold);font-size:12px;letter-spacing:1px}.pause-settings[open]>summary{margin-bottom:6px}
 .operation-panel{max-height:calc(100vh - 160px);overflow-y:auto;flex-shrink:0}
 .audio-control-row{border-bottom:1px solid var(--border);padding-bottom:7px}.audio-control-row .audio-mute{font-size:10px;margin-top:3px;display:flex;align-items:center;gap:6px;color:#aeb89f}.audio-mute input{accent-color:var(--gold)}

@@ -23,6 +23,7 @@ try {
   await page.evaluate(async () => {
     const THREE = await import('/node_modules/three/build/three.module.js');
     const { historicalVehicleModel, vehicleWeaponView } = await import('/src/vehicle-model.js');
+    const { transportTruckModel } = await import('/src/transport-truck-model.js');
     const renderer = new THREE.WebGLRenderer({ canvas: document.querySelector('canvas'), antialias: true });
     renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -39,7 +40,8 @@ try {
     let current;
     window.drawVehicle = (type, view) => {
       if (current) scene.remove(current);
-      current = view === 'first-person' ? vehicleWeaponView(type) : historicalVehicleModel(type);
+      current = view === 'first-person' ? vehicleWeaponView(type)
+        : type === 'truck' ? transportTruckModel() : historicalVehicleModel(type);
       scene.add(current);
       floor.visible = view !== 'first-person';
       camera.fov = view === 'first-person' ? 72 : 42; camera.updateProjectionMatrix();
@@ -47,10 +49,12 @@ try {
         camera.position.set(0, 0, 0); camera.lookAt(0, 0, -10);
       } else {
         if (type === 'plane') current.position.y = 1.64;
-        const eye = type === 'tank' ? [6, 4, -7] : [10, 7.5, -12];
-        if (view === 'side') eye.splice(0, 3, type === 'tank' ? 9 : 15, type === 'tank' ? 2.6 : 5, 1);
-        if (view === 'rear') eye.splice(0, 3, -9, 6, 12);
-        camera.position.set(...eye); camera.lookAt(0, type === 'tank' ? 1 : 1.7, 0);
+        const eye = type === 'tank' ? [6, 4, -7] : type === 'truck' ? [7, 3.8, -8] : [10, 7.5, -12];
+        if (view === 'side') eye.splice(0, 3, type === 'tank' ? 9 : type === 'truck' ? 9 : 15,
+          type === 'tank' ? 2.6 : type === 'truck' ? 2.3 : 5, 1);
+        if (view === 'rear') eye.splice(0, 3, type === 'truck' ? -6 : -9, type === 'truck' ? 3.7 : 6,
+          type === 'truck' ? 8 : 12);
+        camera.position.set(...eye); camera.lookAt(0, type === 'tank' ? 1 : type === 'truck' ? 1.45 : 1.7, 0);
       }
       document.getElementById('label').textContent = `${current.userData.profile.name} / ${view} - model inspection, not battle footage`;
       renderer.render(scene, camera);
@@ -61,6 +65,10 @@ try {
   for (const type of ['tank', 'plane']) for (const view of ['front-quarter', 'side', 'rear', 'first-person']) {
     observations.push(await page.evaluate(({ type, view }) => window.drawVehicle(type, view), { type, view }));
     await capture(`${type}-${view}`);
+  }
+  for (const view of ['front-quarter', 'side', 'rear']) {
+    observations.push(await page.evaluate(view => window.drawVehicle('truck', view), view));
+    await capture(`truck-${view}`);
   }
   await page.goto(new URL('/?character=procedural', base).href, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__battle?.state === 'menu', null, { timeout: 120000 });

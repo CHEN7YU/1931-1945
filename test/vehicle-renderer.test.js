@@ -4,6 +4,59 @@ import * as THREE from 'three';
 import { createEntityRegistry, registerUnit, registerSoldier, createVehicleEntity, seatSoldier, releaseSeat, damageVehicleEntity } from '../src/entities.js';
 import { createVehicleRenderer } from '../src/vehicle-renderer.js';
 import { canRiflemanTrackTarget, damageForTarget } from '../src/combat-targets.js';
+import { transportTruckModel, TRANSPORT_TRUCK } from '../src/transport-truck-model.js';
+
+test('Type 94-inspired transport truck has six wheels and a fully closed canvas cargo body', () => {
+  const model = transportTruckModel();
+  assert.equal(model.userData.profile.name, '九四式六轮军用货车');
+  assert.equal(model.getObjectByName('six-road-wheels').count, 6);
+  assert.ok(model.getObjectByName('closed-canvas-body'));
+  assert.ok(model.getObjectByName('rounded-canvas-roof'));
+  assert.ok(model.getObjectByName('rear-canvas-flap'));
+  assert.ok(model.getObjectByName('radiator-grille'));
+  assert.ok(model.getObjectByName('army-star'));
+  assert.ok(TRANSPORT_TRUCK.height >= 3);
+  const wheels = model.getObjectByName('six-road-wheels'), before = new THREE.Matrix4(), after = new THREE.Matrix4();
+  wheels.getMatrixAt(0, before);
+  model.userData.updateTruckWheels(2.4, .3);
+  wheels.getMatrixAt(0, after);
+  assert.notDeepEqual(after.toArray(), before.toArray());
+  assert.deepEqual(model.userData.wheelState, { distance: 2.4, steering: .3 });
+  assert.throws(() => model.userData.updateTruckWheels(NaN, 0), /wheel presentation/);
+  model.userData.updateTruckDamage(.6, 2);
+  assert.equal(model.getObjectByName('engine-damage-smoke').visible, true);
+  assert.ok(model.getObjectByName('bonnet-damage-scorch').material.opacity > 0);
+  assert.equal(model.getObjectByName('engine-oil-leak').material.opacity, 0);
+  model.userData.updateTruckDamage(.3, 3);
+  assert.ok(model.getObjectByName('engine-oil-leak').material.opacity > 0);
+  model.userData.updateTruckDamage(0, 4);
+  assert.ok(model.getObjectByName('engine-damage-smoke').children.every(puff => puff.material.opacity === 0));
+  assert.throws(() => model.userData.updateTruckDamage(1.1, 0), /damage presentation/);
+});
+
+test('transport truck projects through the shared renderer and keeps its detailed wreck', () => {
+  const registry = createEntityRegistry(), scene = new THREE.Scene();
+  registerUnit(registry, { id: 'convoy', team: 'enemy', type: 'infantry' });
+  const truck = createVehicleEntity(registry, { id: 'truck-1', unitId: 'convoy', team: 'enemy', type: 'truck',
+    position: new THREE.Vector3(4, 0, -3) });
+  const renderer = createVehicleRenderer(scene);
+  renderer.update(registry.vehicles.values());
+  assert.equal(renderer.model(truck.id).getObjectByName('six-road-wheels').count, 6);
+  assert.equal(renderer.model(truck.id).getObjectByName('six-road-wheels').userData.vehiclePart, 'runningGear');
+  assert.equal(renderer.model(truck.id).getObjectByName('bonnet').userData.vehiclePart, 'engine');
+  assert.equal(renderer.model(truck.id).getObjectByName('closed-cab').userData.vehiclePart, 'cab');
+  truck.trackDistance = 1.8; truck.heading = .15; renderer.update(registry.vehicles.values(), .1);
+  assert.equal(renderer.model(truck.id).userData.wheelState.distance, 1.8);
+  assert.ok(renderer.model(truck.id).userData.wheelState.steering > 0);
+  truck.health = truck.maxHealth * .3; renderer.update(registry.vehicles.values(), .2);
+  assert.equal(renderer.model(truck.id).userData.damageState.critical, true);
+  truck.health = 0; renderer.update(registry.vehicles.values());
+  assert.equal(renderer.snapshot.wrecks, 1);
+  assert.equal(renderer.snapshot.wreckBatches, 0, 'the fixed six-truck convoy keeps its existing detailed wreck without lazy GPU batches');
+  assert.equal(renderer.model(truck.id).visible, true);
+  assert.equal(renderer.model(truck.id).userData.wreck, true);
+  assert.ok(renderer.model(truck.id).getObjectByName('bonnet').material.color.r < .05);
+});
 
 function fixture() {
   const registry = createEntityRegistry(), scene = new THREE.Scene();

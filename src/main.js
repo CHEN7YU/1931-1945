@@ -13,6 +13,19 @@ import { loadSihangVoices } from './sihang-voices.js';
 import { createAdaptiveStepBudget } from './adaptive-step-budget.js';
 import { createStaticSceneBatchRescue } from './static-scene-batches.js';
 import { sihangBattleRoster, sihangSpawns, sihangObjectives, SIHANG_EMPLACEMENTS, sihangEnemyTargetAllowed, sihangEnemyRayRange, sihangRetreatGoal } from './sihang-roster.js';
+import { mountainAmbushRoster, mountainAmbushSpawns, mountainAmbushObjectives } from './mountain-ambush-roster.js';
+import { mountainAmbushTargetScore, mountainDismountAssignment, chooseMountainMortarTarget,
+  chooseMountainDemolitionTruck, mountainAIUpdateInterval, mountainPostureDecisionInterval, takeMountainAIUpdate,
+  rankMountainAmbushTargets, mountainResolutionSearchTarget } from './mountain-ambush-tactics.js';
+import { createMountainAmbushCampaign, observeMountainAmbushShots, registerMountainTruckStopped,
+  registerMountainTruckEscaped, registerMountainTruckDestroyed, takeMountainPassengerBatches,
+  advanceMountainAmbushCampaign, mountainAmbushResult, MOUNTAIN_AMBUSH_RULES } from './mountain-ambush-campaign.js';
+import { createConvoy, advanceConvoy } from './convoy.js';
+import { createMountainBalanceRecord, createMountainBalanceStore,
+  createMountainBalanceReport, mountainBalanceProgressEvent,
+  MOUNTAIN_BALANCE_LIMIT } from './mountain-ambush-balance.js';
+import { CAMPAIGN_PROGRESS_SCHEMA, createCampaignProgressStore } from './campaign-progress.js';
+import { mountainRoutePoint, mountainGroundHeight, MOUNTAIN_AMBUSH_ROUTE } from './mountain-ambush-layout.js';
 import { SIHANG_DEFENSE_POSTS, SIHANG_RIVER, SIHANG_BRIDGE, SIHANG_WAREHOUSE,
   SIHANG_STAIRWELLS, sihangRiverBounds, sihangNorthBank, sihangSouthBank, sihangBlastClearOfSouthBank } from './sihang-layout.js';
 import { ENCIRCLEMENT_RULES, encirclementRoster, encirclementSpawns, encirclementObjectives, supplyGarrisonPositions,
@@ -40,7 +53,7 @@ import { createGrenadeSupport } from './grenade-support.js';
 import { createTactics, rememberThreat, expireThreat, peekTurn, selectCover, pointSegmentDistance,
   friendlyCoverAction, targetAimPoint, visibleTargetPoint, observeVisualThreat, objectiveDestination, objectiveAdvanceRequired,
   assignAssaultObjectives, assaultDestination, formationAssaultAction, resetObjectiveMovement, followGuardAction } from './tactics.js';
-import { createQualitySettings, QUALITY_EFFECTS } from './quality.js';
+import { createQualitySettings, QUALITY_EFFECTS, historicalForceDetailLimit } from './quality.js';
 import { canWeaponDamageTarget, canRiflemanTrackTarget, damageForTarget, rifleArmorResponse, rifleAIFireDelay, rifleAIHitChance } from './combat-targets.js';
 import { createDaylight, configureSunShadow } from './lighting.js';
 import { createCombatEffects, captureImpact } from './combat-effects.js';
@@ -61,7 +74,7 @@ import { getMenuMusic } from './menu-music.js';
 import { getEndingMusic } from './ending-music.js';
 import { createGrenadeBlastAudio, grenadeBlastMix } from './grenade-blast-audio.js';
 import { loadBattleReactions } from './battle-reactions.js';
-import { createNraMotion, advanceNraMotion, sampleNraMotion as sampleNativeMotion, nativeAimReady, syncNativeAimGoal } from './nra-motion.js';
+import { createNraMotion, advanceNraMotion, nativeMotionCadenceStep, sampleNraMotion as sampleNativeMotion, nativeAimReady, syncNativeAimGoal } from './nra-motion.js';
 import { createNraAppearance } from './nra-appearance.js';
 import { benchmarkConfig, seededRandom, diagnosticRoster, diagnosticSpawns, createFrameTelemetry } from './benchmark.js';
 import { SHOP_ART_VIEWS } from './shop-art.js';
@@ -98,7 +111,7 @@ import { attackSourceLabel, createCombatFeedback } from './combat-feedback.js';
 import { createVehicleRenderer } from './vehicle-renderer.js';
 import { createSimulationClock, SIMULATION_CLOCK } from './simulation-clock.js';
 import { BATTLE_AREA, AIR_BATTLE_AREA, BOUNDARY_RULES, createBoundaryState, advanceBoundary } from './battle-boundary.js';
-import { CORPSE_RULES, createCasualtyState, expiredCorpses, placeCasualty } from './casualties.js';
+import { CORPSE_RULES, MOUNTAIN_CORPSE_RULES, createCasualtyState, expiredCorpses, overflowCorpses, placeCasualty, preciseCasualtyPlacement } from './casualties.js';
 import { GRENADE, EXPLOSIVE_PACK, throwableProfile, throwableStock, throwableVehicleDamage, createGrenadeInventory, createGrenadeSystem, grenadePose, grenadeCanDamage } from './grenades.js';
 import { createGrenadeRenderer } from './grenade-renderer.js';
 import { advanceTankMachineGun, advanceTankDriving, tankConvergedDirection, tankHeading, tankCannonPose, tankObservationPose } from './player-tank.js';
@@ -178,6 +191,8 @@ for (const element of document.querySelectorAll('[data-build-version]')) {
 
 const nanjingCampaignMode = new URLSearchParams(location.search).get('campaign') === 'nanjing';
 const sihangCampaignMode = new URLSearchParams(location.search).get('campaign') === 'sihang';
+const mountainAmbushMode = new URLSearchParams(location.search).get('campaign') === 'mountain-ambush';
+const activeCorpseRules = mountainAmbushMode ? MOUNTAIN_CORPSE_RULES : CORPSE_RULES;
 const benchmark = benchmarkConfig(location.search, import.meta.env.DEV);
 const performanceDiagnostics = getPerformanceDiagnostics();
 const reportLoading = stage => performanceDiagnostics.recordLoading({
@@ -186,6 +201,8 @@ const reportLoading = stage => performanceDiagnostics.recordLoading({
 });
 const chooseTankEvasion = (...args) => performanceDiagnostics.measure('tankEvasion', () => planTankEvasion(...args));
 const telemetry = createFrameTelemetry(Boolean(benchmark));
+const benchmarkPresentedDraws = benchmark ? new Set() : null;
+let benchmarkNewDrawPresentations = [];
 const renderIsolation = { mode: 'normal', drawFrames: 0, skippedFrames: 0, hiddenCharacterFrames: 0, characterPresentationFrames: 0 };
 const queryDiagnostics = createQueryDiagnostics(Boolean(benchmark?.queryStats));
 const sampleNraMotion = queryDiagnostics ? queryDiagnostics.wrap('tacticalMotion', sampleNativeMotion) : sampleNativeMotion;
@@ -273,6 +290,24 @@ function renderCasualtyStats(container) {
     body.append(line);
   }
   table.append(body); container.replaceChildren(table); container.dataset.revision = String(battleStats.revision);
+}
+
+function saveMountainBalanceRecord() {
+  if (!mountainAmbushMode || mountainBalanceSaved || !mountainAmbushCampaign?.outcome) return null;
+  const members = formations.find(formation => formation.player)?.members ?? [];
+  const playerScore = battleStats.snapshot.find(row => row.player);
+  const result = mountainAmbushResult(mountainAmbushCampaign, { elapsed: mountainAmbushCampaign.elapsed,
+    playerAlive: members.filter(actor => actor.health > 0).length, playerTotal: members.length || 11,
+    playerKills: playerScore?.total ?? 0 });
+  if (!result) return null;
+  const record = createMountainBalanceRecord({ campaign: mountainAmbushCampaign,
+    result, elapsed: mountainAmbushCampaign.elapsed, playerAlive: members.filter(actor => actor.health > 0).length,
+    playerTotal: members.length || 11, playerKills: playerScore?.total ?? 0, teamKills,
+    peakActiveEnemies: mountainBalancePeak });
+  mountainBalanceStore.append(record);
+  campaignProgressStore.record(mountainBalanceProgressEvent(record));
+  mountainBalanceSaved = true;
+  return result;
 }
 const boundaryStates = new Map();
 const simulationClock = createSimulationClock(performance.now());
@@ -366,7 +401,17 @@ try {
 const campaign = campaignById(new URLSearchParams(location.search).get('campaign') ?? 'taierzhuang-streets');
 if (campaign.locked) throw new RangeError('该战场等待设计图，当前不可进入');
 const encirclementMode = !benchmark && campaign.id === 'taierzhuang-fort';
-const battleLayout = nanjingCampaignMode ? { campaign: 'nanjing' } : benchmark ? {} : campaignLayout(campaign.id);
+const mountainBalanceStore = mountainAmbushMode ? createMountainBalanceStore() : null;
+const campaignProgressStore = createCampaignProgressStore();
+if (mountainBalanceStore?.snapshot.records.length) campaignProgressStore.merge({
+  schema: CAMPAIGN_PROGRESS_SCHEMA, version: 1,
+  events: mountainBalanceStore.snapshot.records.map(mountainBalanceProgressEvent),
+});
+let mountainBalanceSaved = false, mountainBalancePeak = 0;
+// Diagnostic micro-scenarios deliberately use the default town fixture. A full benchmark must retain
+// the selected campaign world so its reset, collision and population paths are the real ones being measured.
+const battleLayout = nanjingCampaignMode ? { campaign: 'nanjing' }
+  : benchmark?.diagnostic ? {} : campaignLayout(campaign.id);
 const world = makeWorld(scene, surface, battleLayout);
 const staticRescue = nanjingCampaignMode ? createStaticSceneBatchRescue(scene, { protectedMeshes: world.solids }) : null;
 if (nanjingCampaignMode) for (const aircraft of world.aircraft) aircraft.visible = false;
@@ -387,7 +432,7 @@ const grenadeSupport = createGrenadeSupport(world.solids, world.groundHeight, (p
   !world.doorSystem.doors.some(door => Math.hypot(point.x - door.x, point.z - door.z) < door.width * 2 + radius + .1) &&
   ![...entities.vehicles.values()].some(vehicle =>
     Math.hypot(point.x - vehicle.position.x, point.z - vehicle.position.z) < (vehicle.type === 'plane' ? 15 : 5) + radius));
-const soldierRenderer = createSoldierRenderer(scene, camera, sihangCampaignMode ? 160 : nanjingCampaignMode ? 5 * TYPES.infantry.members + 8 * TYPES.infantry.members + 5
+const soldierRenderer = createSoldierRenderer(scene, camera, mountainAmbushMode ? 220 : sihangCampaignMode ? 160 : nanjingCampaignMode ? 5 * TYPES.infantry.members + 8 * TYPES.infantry.members + 5
   : BATTLE_RULES.unitsPerTeam * TYPES.infantry.members + TYPES.infantry.members);
 const vehicleRenderer = createVehicleRenderer(scene);
 let nraCharacter = null;
@@ -552,18 +597,21 @@ const combatStats = { aiRifleShots: 0, aiRifleShotsAtArmor: 0, aiRifleShotsAtAir
 let actorSerial = 0;
 let soundSerial = 0;
 let state = 'menu';
-let selectedType = nanjingCampaignMode || sihangCampaignMode ? 'infantry' : document.querySelector('.squad-choice.selected')?.dataset.type ?? 'infantry';
-let objectives = sihangCampaignMode ? sihangObjectives() : nanjingCampaignMode ? createNanjingObjectives() : encirclementMode ? encirclementObjectives() : makeObjectives(battleLayout.objectives);
+let selectedType = nanjingCampaignMode || sihangCampaignMode || mountainAmbushMode ? 'infantry' : document.querySelector('.squad-choice.selected')?.dataset.type ?? 'infantry';
+let objectives = mountainAmbushMode ? mountainAmbushObjectives() : sihangCampaignMode ? sihangObjectives() : nanjingCampaignMode ? createNanjingObjectives() : encirclementMode ? encirclementObjectives() : makeObjectives(battleLayout.objectives);
 let encirclement = createEncirclement();
 let conquest = createConquest();
 let nanjingCampaign = nanjingCampaignMode ? createNanjingCampaign() : null;
 let sihangCampaign = sihangCampaignMode ? createSihangCampaign() : null;
+let mountainAmbushCampaign = mountainAmbushMode ? createMountainAmbushCampaign() : null;
+let mountainConvoy = mountainAmbushMode ? createConvoy() : null;
 let assaultAssignmentAt = 0;
 let allies = [];
 let enemies = [];
 let friendlyAI = [];
 let friendlyForces = [];
 const corpses = new Map();
+const corpsePresentationQueue = [];
 const civilianCorpses = new Map();
 let corpseCleanupAt = 0;
 let allForces = [];
@@ -582,6 +630,9 @@ let remaining = sihangCampaignMode ? sihangCampaign.stageRemaining : nanjingCamp
 let kills = 0;
 let teamKills = 0;
 let deployments = 0;
+// The first complete presentation lazily prepares historical character batches and shaders.
+// Keep the simulation clock stopped for that deployment frame so loading work cannot become battle-time debt.
+let awaitingInitialPresentation = false;
 let recoil = 0;
 let toastUntil = 0;
 let hudAt = 0;
@@ -666,7 +717,7 @@ try {
 }
 try { vehicleAudio = await loadVehicleAudio(); }
 catch (error) { vehicleAudioFailure = error.message; console.error('载具引擎录音未加载：', error); }
-let pointerHintShown = false;
+let pointerHintShown = false, rightAimGraceUntil = 0;
 let hadPointerLock = false;
 let scoreboardInteractive = false, scoreboardReturnCapture = false, scoreboardRestoring = false;
 let lean = 0;
@@ -679,7 +730,7 @@ let lastFootSurface = null;
 let weaponObstruction = 0;
 let obstructionBlend = 0;
 let lastRifleTrace = null;
-let spawnPoints = sihangCampaignMode ? sihangSpawns() : nanjingCampaignMode ? [...NANJING_SPAWNS] : encirclementMode ? encirclementSpawns() : [...makeBaseSpawns(), ...stagingSpawns()];
+let spawnPoints = mountainAmbushMode ? mountainAmbushSpawns() : sihangCampaignMode ? sihangSpawns() : nanjingCampaignMode ? [...NANJING_SPAWNS] : encirclementMode ? encirclementSpawns() : [...makeBaseSpawns(), ...stagingSpawns()];
 let spawnEvents = [];
 let pendingSquad = null;
 let pendingSpawn = null;
@@ -812,6 +863,25 @@ function playDoorSound(event) {
   oscillator.connect(gain).connect(panner).connect(audioMixer.output('effects'));
   audioMixer.track(oscillator, [gain, panner], 'effects');
   oscillator.start(now); oscillator.stop(now + .46);
+}
+
+function playTruckHorn(position) {
+  if (!audioContext || audioContext.state !== 'running' || !audioMixer || !position) return;
+  const distance = Math.hypot(position.x - camera.position.x, position.z - camera.position.z);
+  if (distance > 140) return;
+  const now = audioContext.currentTime, oscillator = audioContext.createOscillator();
+  const filter = audioContext.createBiquadFilter(), gain = audioContext.createGain(), panner = audioContext.createStereoPanner();
+  oscillator.type = 'square'; oscillator.frequency.setValueAtTime(188, now);
+  oscillator.frequency.linearRampToValueAtTime(176, now + .62);
+  filter.type = 'bandpass'; filter.frequency.value = 390; filter.Q.value = .7;
+  gain.gain.setValueAtTime(.001, now); gain.gain.linearRampToValueAtTime(.055 / (1 + distance * .028), now + .035);
+  gain.gain.setValueAtTime(.055 / (1 + distance * .028), now + .46);
+  gain.gain.exponentialRampToValueAtTime(.001, now + .68);
+  const local = camera.worldToLocal(new THREE.Vector3(position.x, camera.position.y, position.z));
+  panner.pan.value = THREE.MathUtils.clamp(local.x / Math.max(1, distance), -.9, .9);
+  oscillator.connect(filter).connect(gain).connect(panner).connect(audioMixer.output('effects'));
+  audioMixer.track(oscillator, [filter, gain, panner], 'effects');
+  oscillator.start(now); oscillator.stop(now + .7);
 }
 
 function initAudio() {
@@ -948,7 +1018,11 @@ function actorAt(friendly, x, z, index, spawn, formation) {
   battleStats.registerSoldier(actor);
   if (!loadout.unarmed)
     registerWeapon(entities, Object.assign(actor.rifle, { nextShot: 0, reloadUntil: 0 }), `${actor.id}:rifle`, actor.id, 'infantry');
-  if (actor.role === 'mortarman') actor.mortar = registerWeapon(entities, createMortar(), `${actor.id}:mortar`, actor.id, 'mortar');
+  if (actor.role === 'mortarman') {
+    actor.mortar = registerWeapon(entities, createMortar(), `${actor.id}:mortar`, actor.id, 'mortar');
+    if (mountainAmbushMode && friendly && !formation.player)
+      actor.mortar.ammo = MOUNTAIN_AMBUSH_RULES.friendlyAIMortarRounds;
+  }
   if (loadout.discharger) {
     actor.discharger = registerWeapon(entities, createGrenadeDischarger(),
       `${actor.id}:grenade-discharger`, actor.id, 'grenade-discharger');
@@ -1046,7 +1120,7 @@ function deploymentOccupiedPositions(actors) {
 function vehicleSolids(ignoreVehicleId = null, from = null, groundOnly = false) {
   return [...entities.vehicles.values()].filter(item => item.id !== ignoreVehicleId &&
     !item.fall?.sunk &&
-    (!groundOnly || item.type === 'tank') &&
+    (!groundOnly || item.type === 'tank' || item.type === 'truck') &&
     (!from || from.distanceTo(item.position) > 3.2)).map(item => vehicleRenderer.model(item.id));
 }
 
@@ -1363,7 +1437,7 @@ function interactVehicle() {
 function resetSpawns() {
   for (const model of baseSpawnViews.values()) model.visible = true;
   spawnPoints = benchmark?.diagnostic ? diagnosticSpawns(benchmark.scenario)
-    : sihangCampaignMode ? sihangSpawns() : nanjingCampaignMode ? [...NANJING_SPAWNS]
+    : mountainAmbushMode ? mountainAmbushSpawns() : sihangCampaignMode ? sihangSpawns() : nanjingCampaignMode ? [...NANJING_SPAWNS]
       : encirclementMode ? encirclementSpawns() : [...makeBaseSpawns(), ...stagingSpawns(), ...japaneseArmorSpawns()];
   spawnEvents = [];
 }
@@ -1400,6 +1474,7 @@ function spawnFormation(formation, initial = false) {
   formation.members = members; formation.generation++; formation.respawnAt = null;
   formation.reinforcementStartedAt = formation.spawnRetryAt = null;
   formation.blockedReason = null;
+  if (mountainAmbushMode && team === 'enemy') formation.respawnEnabled = false;
   if (team === 'friendly') friendlyAI.push(...members);
   else enemies.push(...members);
   rebuildForces();
@@ -1482,6 +1557,13 @@ function clearActorDischarger(actor) {
 
 function clearActors(list, preserveCorpses = false) {
   const removed = list.filter(actor => !preserveCorpses || !corpses.has(actor.id));
+  if (removed.length && corpsePresentationQueue.length) {
+    const ids = new Set(removed.map(actor => actor.id));
+    for (let index = corpsePresentationQueue.length - 1; index >= 0; index--) if (ids.has(corpsePresentationQueue[index].actor.id)) {
+      corpsePresentationQueue[index].actor.casualtyQueued = false;
+      corpsePresentationQueue.splice(index, 1);
+    }
+  }
   nraCharacter?.remove(removed);
   ijaCharacter?.remove(removed);
   for (const actor of removed) {
@@ -1513,6 +1595,8 @@ function clearTransient() {
   grenadeRenderer.clear();
   $('grenade-warning').hidden = true;
   corpseCleanupAt = 0;
+  for (const pending of corpsePresentationQueue) pending.actor.casualtyQueued = false;
+  corpsePresentationQueue.length = 0;
   civilianCorpses.clear();
   boundaryStates.clear();
   combatEvents.clear();
@@ -1551,6 +1635,7 @@ function beginMatch(initialSpawnId = null) {
   footstepAudio?.sync(null, false);
   mechanicalAudio?.reset();
   simulationClock.reset(performance.now());
+  awaitingInitialPresentation = true;
   stepWorkBudget.reset();
   staticRescue?.update({ enabled: false });
   playerInput.reset(); controlEvents.clear();
@@ -1561,10 +1646,14 @@ function beginMatch(initialSpawnId = null) {
     actorSerial = soundSerial = 0;
     telemetry.reset();
   }
+  mountainBalanceSaved = false; mountainBalancePeak = 0;
   queryDiagnostics?.reset();
   renderIsolation.mode = 'normal';
   renderIsolation.drawFrames = renderIsolation.skippedFrames = renderIsolation.hiddenCharacterFrames = renderIsolation.characterPresentationFrames = 0;
-  if (sihangCampaignMode) {
+  if (mountainAmbushMode) {
+    world.resetCampaign(); groundCollision.rebuild(); aircraftCollision.rebuild();
+  }
+  else if (sihangCampaignMode) {
     world.resetCampaign(); sihangCombat.reset(); groundCollision.rebuild(); aircraftCollision.rebuild();
     navigate.refreshMany([{ minX: -108, maxX: 108, minZ: -108, maxZ: 108 }]);
   }
@@ -1604,10 +1693,12 @@ function beginMatch(initialSpawnId = null) {
   adaptiveAI.reset();
   resetSpawns();
   pendingSquad = pendingSpawn = null;
-  objectives = sihangCampaignMode ? sihangObjectives() : nanjingCampaignMode ? createNanjingObjectives() : encirclementMode ? encirclementObjectives() : makeObjectives(battleLayout.objectives);
+  objectives = mountainAmbushMode ? mountainAmbushObjectives() : sihangCampaignMode ? sihangObjectives() : nanjingCampaignMode ? createNanjingObjectives() : encirclementMode ? encirclementObjectives() : makeObjectives(battleLayout.objectives);
   encirclement = createEncirclement();
   nanjingCampaign = nanjingCampaignMode ? createNanjingCampaign() : null;
   sihangCampaign = sihangCampaignMode ? createSihangCampaign() : null;
+  mountainAmbushCampaign = mountainAmbushMode ? createMountainAmbushCampaign() : null;
+  mountainConvoy = mountainAmbushMode ? createConvoy() : null;
   conquest = createConquest();
   assaultAssignmentAt = 0;
   for (const [index, flag] of world.flags.entries()) {
@@ -1623,20 +1714,35 @@ function beginMatch(initialSpawnId = null) {
   frameTimes.length = 0;
   const playerType = SQUADS[selectedType].type;
   formations = benchmark?.diagnostic ? diagnosticRoster(benchmark.scenario)
-    : sihangCampaignMode ? sihangBattleRoster(playerType) : nanjingCampaignMode ? nanjingBattleRoster(playerType) : encirclementMode ? encirclementRoster(playerType) : battleRoster(playerType);
+    : mountainAmbushMode ? mountainAmbushRoster(playerType) : sihangCampaignMode ? sihangBattleRoster(playerType) : nanjingCampaignMode ? nanjingBattleRoster(playerType) : encirclementMode ? encirclementRoster(playerType) : battleRoster(playerType);
   for (const formation of formations) {
     registerUnit(entities, formation);
-    if (formation.active !== false) registerBattleScore(formation);
+    if (formation.active !== false || mountainAmbushMode && formation.truckIndex !== undefined && formation.batchIndex === 0) {
+      registerBattleScore(formation); formation.scoreRegistered = true;
+    }
   }
-  if (!benchmark?.diagnostic && !nanjingCampaignMode && !sihangCampaignMode) validateRoster(formations, encirclementMode
+  if (!benchmark?.diagnostic && !nanjingCampaignMode && !sihangCampaignMode && !mountainAmbushMode) validateRoster(formations, encirclementMode
     ? { friendly: ENCIRCLEMENT_RULES.maxFriendly, enemy: ENCIRCLEMENT_RULES.enemySquads } : undefined);
   for (const formation of formations.filter(item => !item.player && item.active !== false && !item.reserve)) {
     if (!spawnFormation(formation, true)) throw new Error(`开局集结失败：${formation.id}，未减少单位数作为回退`);
   }
+  if (mountainAmbushMode) {
+    for (const record of mountainConvoy.trucks) {
+      const point = mountainRoutePoint(record.distance), unitId = `mountain-enemy-${record.index * 4}`;
+      const truck = createVehicleEntity(entities, { id: record.id, unitId, type: 'truck', team: 'enemy',
+        position: new THREE.Vector3(point.x, mountainGroundHeight(point.x, point.z), point.z) });
+      truck.heading = point.heading; truck.turretYaw = point.heading;
+      Object.assign(truck, { friendly: false, vehicleId: truck.id, targetKind: 'soft-vehicle', stance: 'standing' });
+    }
+    vehicleRenderer.update(entities.vehicles.values());
+    for (const formation of formations.filter(item => item.team === 'friendly' && !item.player)) formation.respawnEnabled = false;
+  }
   $('menu').hidden = true;
   $('hud').hidden = false;
   deploy(selectedType, initialSpawnId);
-  if (!benchmark && !campaign.hidden && !campaign.locked) missionBriefing.show(campaign, performance.now() / 1000);
+  if (mountainAmbushMode) formations.find(item => item.player).respawnEnabled = false;
+  if (!benchmark && !campaign.locked && (!campaign.hidden || mountainAmbushMode))
+    missionBriefing.show(campaign, performance.now() / 1000);
 }
 
 function deploy(squadId, spawnId = null) {
@@ -1754,6 +1860,8 @@ function deploy(squadId, spawnId = null) {
   $('overlay').hidden = true;
   pendingSquad = pendingSpawn = null;
   setGameState('playing');
+  if (awaitingInitialPresentation && simulationClock.active)
+    simulationClock.setActive(false, performance.now());
   refreshWeaponVisibility();
   bindControlInput();
   hudAt = 0;
@@ -1765,7 +1873,9 @@ function deploy(squadId, spawnId = null) {
   if (benchmark?.scenario !== 'shop-art') lockMouse();
   updateCamera(0);
   renderConstruction();
-  toast(type === 'plane' ? '从南侧空中入场点进入战场 · 飞机损失后可换其他小队' : `${TYPES[type].name}从${spawn.name}出击`, 5);
+  toast(mountainAmbushMode ? '远处传来卡车发动机声 · 隐蔽待命，等车队进入后由你打响第一枪'
+    : type === 'plane' ? '从南侧空中入场点进入战场 · 飞机损失后可换其他小队'
+      : `${TYPES[type].name}从${spawn.name}出击`, mountainAmbushMode ? 8 : 5);
   if ((audioUnsupported || rifleAudioFailure || footstepAudioFailure || mechanicalAudioFailure || battleVoicesFailure || battleReactionsFailure || civilianVoicesFailure || sihangVoicesFailure) && !audioWarningShown) {
     const warnings = [];
     if (rifleAudioFailure) warnings.push('步枪录音未加载，暂用原合成声；友军／敌军空间枪声暂不可用');
@@ -1824,12 +1934,29 @@ function showOverlay(kind = 'pause') {
   const dead = kind === 'dead';
   if (ended || dead) missionBriefing.hide();
   $('battle-results').hidden = !ended;
+  $('mountain-balance-tools').hidden = true;
   if (ended) {
     renderCasualtyStats($('result-casualties')); renderSquadScores($('result-squad-scores'));
     const playerScore = battleStats.snapshot.find(row => row.player);
+    const mountainResult = mountainAmbushMode ? mountainAmbushResult(mountainAmbushCampaign, {
+      elapsed: mountainAmbushCampaign.elapsed, playerAlive: (formations.find(formation => formation.player)?.members ?? [])
+        .filter(actor => actor.health > 0).length,
+      playerTotal: formations.find(formation => formation.player)?.members.length ?? 11,
+      playerKills: playerScore?.total ?? 0,
+    }) : null;
+    if (mountainResult) saveMountainBalanceRecord();
+    const mountainBalance = mountainResult ? mountainBalanceStore.snapshot.summary : null;
+    const mountainProgress = mountainResult ? campaignProgressStore.snapshot.campaigns['mountain-ambush'] : null;
+    $('mountain-balance-tools').hidden = !mountainResult;
+    if (mountainResult) $('mountain-balance-copy').textContent =
+      `复制山道伏击平衡记录（${mountainBalance.rounds}/${MOUNTAIN_BALANCE_LIMIT}局）`;
     $('result-player-score').hidden = !playerScore;
     $('result-player-score').textContent = playerScore
-      ? `${playerScore.name} · 累计击杀 ${playerScore.total} · 击毁载具 ${playerScore.vehicles}` : '';
+      ? `${playerScore.name} · 累计击杀 ${playerScore.total} · 击毁载具 ${playerScore.vehicles}` +
+        (mountainResult ? ` · 任务评分 ${mountainResult.score}（${mountainResult.grade}）` +
+          ` · 本机进度 ${mountainProgress.victories}胜/${mountainProgress.attempts}局` +
+          (mountainProgress.best ? ` · 最佳 ${mountainProgress.best.score}（${mountainProgress.best.grade}）` : '') +
+          ` · 平衡样本 ${mountainBalance.rounds}局（目标至少10局）` : '') : '';
   }
   $('overlay').classList.toggle('deployment-overlay', dead);
   $('confirm-deploy').hidden = !dead;
@@ -1857,6 +1984,7 @@ function showOverlay(kind = 'pause') {
   else if (encirclementMode && !ended && !dead) $('overlay-description').textContent =
     '第一阶段夺取三点形成合围；第二阶段先在C点周围布防20秒，日军分组集结后向东门突围并还击。歼灭至少2/3、逃脱不超过1/3为胜利目标；全部地面敌军被歼或逃脱后才结算。';
   $('resume').hidden = ended || dead;
+  $('retry-mission').hidden = !ended;
   if (kind === 'victory') $('overlay-description').textContent = '';
   $('redeploy-choices').hidden = !canDeploySquad(kind, allies);
   $('deployment-options').hidden = !dead;
@@ -1874,6 +2002,23 @@ function showOverlay(kind = 'pause') {
     : `个人击倒 ${kills}　友军击倒 ${teamKills}　我方控制 ${objectives.filter(p => p.owner === 'friendly').length}/3 · 日军 ${objectives.filter(p => p.owner === 'enemy').length}/3`;
   if (encirclementMode && encirclement.breakout) $('battle-summary').textContent =
     `个人击倒 ${kills}　友军击倒 ${teamKills}　合围残敌 ${encirclement.breakout.strength}　已歼 ${encirclement.breakout.killed}　逃脱 ${encirclement.breakout.escapedIds.length}/${encirclement.breakout.escapeLimit}`;
+  if (mountainAmbushMode) {
+    const playerMembers = formations.find(formation => formation.player)?.members ?? [];
+    const alive = playerMembers.filter(actor => actor.health > 0).length;
+    if (ended) {
+      const squadLost = mountainAmbushCampaign.outcome === 'squad-lost';
+      $('overlay-kicker').textContent = kind === 'victory' ? '伏击成功 / VICTORY' : '伏击失利 / DEFEAT';
+      $('overlay-title').textContent = kind === 'victory' ? '山道车队已被截断。'
+        : squadLost ? '玩家小队已经全部阵亡。' : '第4辆军车突破了封锁。';
+      $('overlay-description').hidden = false;
+      $('overlay-description').textContent = kind === 'victory'
+        ? `六辆军车均已得到结果，道路区域日军已被清除；玩家小队幸存 ${alive}/${playerMembers.length} 人。` +
+          '本关以抗战时期山地交通线伏击作战为背景，人物、地点与战斗经过为游戏化虚构。'
+        : squadLost ? '当前操控队员阵亡不会单独判负；本次失败是玩家11人小队已无存活成员。'
+          : `已有 ${mountainAmbushCampaign.escapedTrucks} 辆军车越过西侧出口线，超过允许逃脱的3辆。`;
+    }
+    $('battle-summary').textContent = `个人击倒 ${kills}　友军击倒 ${teamKills}　本班存活 ${alive}/${playerMembers.length}　截停 ${mountainAmbushCampaign.stoppedTrucks}　摧毁 ${mountainAmbushCampaign.destroyedTrucks}　车内歼灭 ${mountainAmbushCampaign.killedAboard}　逃出 ${mountainAmbushCampaign.escapedTrucks}/3`;
+  }
   if (sihangCampaignMode) {
     $('overlay-kicker').textContent = ended ? kind === 'victory' ? '掩护撤离 / EVACUATED' : '历史铭记 / IN MEMORIAM'
       : dead ? '后备补充 / REINFORCEMENT' : '四行仓库 / SIHANG';
@@ -1888,7 +2033,7 @@ function showOverlay(kind = 'pause') {
 }
 
 function refreshCapturedSpawns(type) {
-  if (encirclementMode || nanjingCampaignMode || sihangCampaignMode) return;
+  if (encirclementMode || nanjingCampaignMode || sihangCampaignMode || mountainAmbushMode) return;
   spawnPoints = spawnPoints.filter(point => !point.objectiveId);
   if (benchmark?.diagnostic) return;
   if (type !== 'infantry') return;
@@ -1917,10 +2062,12 @@ export function showInitialSquadDeployment() {
   if (state !== 'menu') throw new Error('Initial squad selection requires the lobby state');
   if (deployments > 0) {
     deployments = 0;
-    objectives = sihangCampaignMode ? sihangObjectives() : nanjingCampaignMode ? createNanjingObjectives()
+    objectives = mountainAmbushMode ? mountainAmbushObjectives() : sihangCampaignMode ? sihangObjectives() : nanjingCampaignMode ? createNanjingObjectives()
       : encirclementMode ? encirclementObjectives() : makeObjectives(battleLayout.objectives);
     nanjingCampaign = nanjingCampaignMode ? createNanjingCampaign() : null;
     sihangCampaign = sihangCampaignMode ? createSihangCampaign() : null;
+    mountainAmbushCampaign = mountainAmbushMode ? createMountainAmbushCampaign() : null;
+    mountainConvoy = mountainAmbushMode ? createConvoy() : null;
     encirclement = createEncirclement(); conquest = createConquest();
     pendingSquad = pendingSpawn = null;
     resetSpawns();
@@ -2522,6 +2669,20 @@ function renderImpact(position, bornAt = time) {
   effects.push({ object: mesh, end: bornAt + .18, bornAt, lastAt: bornAt, life: .18, kind: 'spark' });
 }
 
+function brakeDust(position) {
+  const available = Math.max(0, 12 - effects.filter(effect => effect.kind === 'brake-dust').length);
+  for (let index = 0; index < Math.min(4, available); index++) {
+    const material = new THREE.MeshBasicMaterial({ color: 0x8e8067, transparent: true,
+      opacity: .38, depthWrite: false });
+    const object = new THREE.Mesh(impactGeometry, material);
+    const angle = index * Math.PI / 2 + battleRandom() * .7;
+    object.position.set(position.x + Math.cos(angle) * .8, position.y + .16, position.z + Math.sin(angle) * .8);
+    object.scale.setScalar(.32 + battleRandom() * .18); scene.add(object);
+    effects.push({ object, end: time + 1.05, bornAt: time, lastAt: time, life: 1.05, kind: 'brake-dust',
+      velocity: new THREE.Vector3(Math.cos(angle) * (.5 + battleRandom() * .4), .22, Math.sin(angle) * (.5 + battleRandom() * .4)) });
+  }
+}
+
 function removeEffect(effect) {
   scene.remove(effect.object);
   if (effect.kind === 'line') tracerPool.release(effect.object);
@@ -2583,19 +2744,12 @@ function finishActorDeath(actor, source) {
     actor.deathTime = time;
     actor.deathSource = typeof source === 'object' ? source : null;
     if (!actor.vehicleId) {
-      actor.position.y = world.walkHeight(actor.position.x, actor.position.z, actor.position.y);
-      const dropSide = actor.tactics.id % 2 ? .65 : -.65, c = Math.cos(actor.heading), s = Math.sin(actor.heading);
-      const drop = circleBlocked(actor.position.x + dropSide * c, actor.position.z - dropSide * s, .12,
-        movementObstacles(actor.position.x, actor.position.z)) ? [0, .05, 0] : [dropSide, .05, 0];
-      actor.casualty = createCasualtyState(actor, time, actor.nativeMotion ? sampleNraMotion(actor) : null, { drop });
-      const factory = actor.team === 'friendly' ? nraCharacter : ijaCharacter;
-      if (factory && actor.nativeMotion) {
-        actor.casualty = placeCasualty(actor, actor.casualty, (variant, retain) => factory.casualtyBounds(variant, retain),
-          (point, radius, height) => circleBlocked(point.x, point.z, radius,
-            movementObstacles(point.x, point.z), point.y, height));
-        if (actor.casualty.wallLimited) console.warn(`No fully clear falling path for ${actor.id}; using a bounded compact collapse`);
-      }
-      corpses.set(actor.id, actor);
+      // Death ownership, scoring and AI removal happen immediately. Expensive body
+      // placement is presented one casualty per rendered frame so a truck blast
+      // cannot perform twenty dense collision searches in the same callback.
+      actor.model.visible = false;
+      actor.casualtyQueued = true;
+      corpsePresentationQueue.push({ actor, time, motion: actor.nativeMotion ? sampleNraMotion(actor) : null });
     }
     if (!actor.friendly) {
       const credit = source?.credit ?? source;
@@ -2606,17 +2760,46 @@ function finishActorDeath(actor, source) {
   }
 }
 
-function damageVehicle(transport, damage, source, weaponKind) {
+function prepareNextCorpsePresentation() {
+  while (corpsePresentationQueue.length) {
+    const pending = corpsePresentationQueue.shift(), actor = pending.actor;
+    actor.casualtyQueued = false;
+    if (actor.health > 0 || !actor.deathProcessed || entities.soldiers.get(actor.id) !== actor || actor.vehicleId) continue;
+    actor.position.y = world.walkHeight(actor.position.x, actor.position.z, actor.position.y);
+    const dropSide = actor.tactics.id % 2 ? .65 : -.65, c = Math.cos(actor.heading), s = Math.sin(actor.heading);
+    const drop = circleBlocked(actor.position.x + dropSide * c, actor.position.z - dropSide * s, .12,
+      movementObstacles(actor.position.x, actor.position.z)) ? [0, .05, 0] : [dropSide, .05, 0];
+    actor.casualty = createCasualtyState(actor, pending.time, pending.motion, { drop });
+    const factory = actor.team === 'friendly' ? nraCharacter : ijaCharacter;
+    const precisePlacement = !mountainAmbushMode || preciseCasualtyPlacement(actor.position, camera.position,
+      aiDecisionView.intersects(actor.position, 2));
+    if (factory && actor.nativeMotion && precisePlacement) {
+      actor.casualty = placeCasualty(actor, actor.casualty, (variant, retain) => factory.casualtyBounds(variant, retain),
+        (point, radius, height) => circleBlocked(point.x, point.z, radius,
+          movementObstacles(point.x, point.z), point.y, height));
+      if (actor.casualty.wallLimited) console.warn(`No fully clear falling path for ${actor.id}; using a bounded compact collapse`);
+    }
+    corpses.set(actor.id, actor);
+    return true;
+  }
+  return false;
+}
+
+function damageVehicle(transport, damage, source, weaponKind, hitPart = null) {
   if (sihangCampaignMode && !sihangEnemyTargetAllowed(transport)) return;
-  damage = acceptedWeaponDamage(weaponKind, transport.type === 'tank' ? 'closed-armor' : 'aircraft', damage);
+  damage = acceptedWeaponDamage(weaponKind, transport.type === 'tank' ? 'closed-armor' : transport.type === 'truck' ? 'soft-vehicle' : 'aircraft', damage);
   if (damage === 0) return;
   if (source === 'crash') source = Object.freeze({ credit: 'environment', cause: 'crash', vehicleId: transport.id });
   const observer = controlledSoldier(entities);
   const observerId = observer?.health > 0 && occupiedVehicle(entities, observer)?.id === transport.id ? observer.id : null;
   const result = damageVehicleEntity(entities, transport, damage);
+  if (transport.type === 'truck' && result.damage > 0 && ['engine', 'runningGear', 'cab', 'body'].includes(hitPart)) {
+    transport.damageZones ??= { engine: 0, runningGear: 0, cab: 0, body: 0 };
+    transport.damageZones[hitPart] += result.damage;
+  }
   if (result.damage > 0) battleStats.consume(combatEvents.publish('damage', { source,
     target: { kind: 'vehicle', id: transport.id, unitId: transport.unitId, team: transport.team },
-    amount: result.damage, health: transport.health, observerId }, time));
+    amount: result.damage, health: transport.health, observerId, hitPart }, time));
   for (const actor of result.casualties) {
     finishActorDeath(actor, source);
     if (actor === allies[current]) beginDeathFeedback(actor, weaponKind === 'boundary' ? '脱离战区' : result.destroyed ? '载具被毁' : '车组成员阵亡');
@@ -2624,7 +2807,7 @@ function damageVehicle(transport, damage, source, weaponKind) {
   if (result.destroyed) {
     transport.destroyedAt = time;
     if (transport.type === 'plane') transport.fall = createAircraftFall(transport);
-    if (transport.type === 'tank') combatEvents.publish('explosion', {
+    if (transport.type === 'tank' || transport.type === 'truck') combatEvents.publish('explosion', {
       position: transport.position.clone().add(new THREE.Vector3(0, 1.5, 0)),
       source, sound: true, style: 'tank-destruction' }, time);
   }
@@ -2802,6 +2985,13 @@ function tryAIThrowable(actor, target, dt) {
       !actor.grenades.packs || Math.hypot(actor.position.x - tank.position.x, actor.position.z - tank.position.z) <= 13) {
       tactics.packApproach = null; return false;
     }
+    if (mountainAmbushMode && actor.role === 'demolition') {
+      const key = `${actor.team}:${tank.id}`, reservation = aiThrowReservations.get(key);
+      if (reservation && reservation.until > time && reservation.actorId !== actor.id) {
+        tactics.packApproach = null; return false;
+      }
+      aiThrowReservations.set(key, { actorId: actor.id, until: time + 1.2 });
+    }
     cancelAIMelee(actor);
     if (tactics.cover) coverClaims.delete(tactics.cover.id);
     tactics.cover = tactics.armorEscort = null;
@@ -2814,22 +3004,38 @@ function tryAIThrowable(actor, target, dt) {
   if (!tactics.throwIntent && time < (tactics.throwDecisionAt ?? 0)) return approach();
   const eye = soldierEyePosition(actor), origin = new THREE.Vector3(eye.x, eye.y, eye.z);
   const visible = candidate => hasLine(origin, new THREE.Vector3(candidate.position.x,
-    candidate.position.y + (candidate.kind === 'armor' ? 1 : .6), candidate.position.z), 30, candidate.vehicleId);
+    candidate.position.y + (candidate.kind === 'armor' ? 1 : .6), candidate.position.z),
+  candidate.approachRange ?? 30, candidate.vehicleId);
   if (!tactics.throwIntent) {
     tactics.throwDecisionAt = time + 1.1 + tactics.id % 7 * .09;
     const targets = actor.grenades.packs ? [...entities.vehicles.values()]
-      .filter(armor => armor.type === 'tank' && armor.health > 0 && armor.team !== actor.team &&
-        Math.hypot(actor.position.x - armor.position.x, actor.position.z - armor.position.z) <= 30)
-      .map(armor => ({ id: armor.id, kind: 'armor', vehicleId: armor.id, position: { ...armor.position } })) : [];
+      .filter(armor => ['tank', 'truck'].includes(armor.type) && armor.health > 0 && armor.team !== actor.team &&
+        Math.hypot(actor.position.x - armor.position.x, actor.position.z - armor.position.z) <=
+          (armor.type === 'truck' && actor.role === 'demolition' ? 46 : 30))
+      .map(armor => ({ id: armor.id, kind: 'armor', vehicleId: armor.id, position: { ...armor.position },
+        ...(armor.type === 'truck' && actor.role === 'demolition'
+          ? { approachRange: 46, heightTolerance: 15 } : {}) })) : [];
     if (target?.health > 0 && !target.vehicleId) targets.push({
       id: target.id, kind: 'person', position: { ...target.position } });
-    const observed = targets.filter(visible);
+    let observed = targets.filter(visible);
+    if (mountainAmbushMode && actor.role === 'demolition') {
+      const reserved = new Set([...aiThrowReservations].filter(([, reservation]) =>
+        reservation.until > time && reservation.actorId !== actor.id).map(([key]) => key.split(':').at(-1)));
+      const vehicles = observed.filter(candidate => candidate.kind === 'armor')
+        .map(candidate => entities.vehicles.get(candidate.id)).filter(Boolean);
+      const preferred = chooseMountainDemolitionTruck(actor, vehicles, reserved);
+      observed = observed.filter(candidate => candidate.kind !== 'armor' || candidate.id === preferred?.id);
+    }
     const choice = chooseAIThrowable(actor, observed, allForces.filter(other => other.team === actor.team));
     tactics.packApproach = null;
     if (!choice) {
       const goal = antiTankApproach(actor, observed, point => circleBlocked(point.x, point.z, .43,
         movementObstacles(point.x, point.z), actor.position.y));
-      if (goal) tactics.packApproach = { ...goal, until: time + 2.3 };
+      if (goal) {
+        tactics.packApproach = { ...goal, until: time + 2.3 };
+        if (mountainAmbushMode && actor.role === 'demolition')
+          aiThrowReservations.set(`${actor.team}:${goal.vehicleId}`, { actorId: actor.id, until: time + 1.2 });
+      }
       return approach();
     }
     if (choice.kind === 'grenade' && time < (actor.formation.nextThrowableAt ?? 0)) return false;
@@ -3052,7 +3258,8 @@ function fire() {
       combatEvents.publish('impact', { ...impact, source }, time);
       if (hit.object.userData.vehicleId) {
         const hitVehicle = entities.vehicles.get(hit.object.userData.vehicleId);
-        damageVehicle(hitVehicle, TYPES[unit.type].damage, source, unit.type === 'plane' ? 'aircraft-gun' : 'rifle');
+        damageVehicle(hitVehicle, TYPES[unit.type].damage, source, unit.type === 'plane' ? 'aircraft-gun' : 'rifle',
+          hit.object.userData.vehiclePart ?? null);
       }
       if (hit.object.userData.actor) {
         hurt(hit.object.userData.actor, TYPES[unit.type].damage, source, unit.type === 'plane' ? 'aircraft-gun' : 'rifle',
@@ -3224,11 +3431,47 @@ function fireAutomaticShot(transport, shot, source, start, yaw, pitch, aircraft 
   const damageKind = settings.antiAircraft ? 'anti-aircraft-gun' : aircraft ? 'aircraft-gun' : 'rifle';
   if (actor && actor.team !== transport.team) hurt(actor, settings.damage, source, damageKind, hit.object.userData.hitZone, travel);
   const vehicle = entities.vehicles.get(hit.object.userData.vehicleId);
-  if (vehicle && vehicle.team !== transport.team) damageVehicle(vehicle, settings.damage, source, damageKind);
+  if (vehicle && vehicle.team !== transport.team)
+    damageVehicle(vehicle, settings.damage, source, damageKind, hit.object.userData.vehiclePart ?? null);
 }
 
 function updateVehicles(dt) {
+  if (mountainAmbushMode && mountainConvoy) {
+    const began = observeMountainAmbushShots(mountainAmbushCampaign, combatEvents.snapshot.history);
+    if (began) {
+      toast('伏击开始！南北友军同时开火，阻止军车驶出。', 6);
+      const lead = entities.vehicles.get(mountainConvoy.trucks.find(record => record.state === 'moving')?.id);
+      if (lead) playTruckHorn(lead.position);
+    }
+    const events = advanceConvoy(mountainConvoy, dt, entities.vehicles,
+      { ambushStarted: mountainAmbushCampaign.stage !== 'waiting' });
+    for (const record of mountainConvoy.trucks) {
+      const truck = entities.vehicles.get(record.id);
+      if (truck) truck.position.y = world.groundHeight(truck.position.x, truck.position.z);
+    }
+    for (const event of events) {
+      if (event.type === 'stopped') {
+        const truck = entities.vehicles.get(mountainConvoy.trucks[event.index].id);
+        if (truck) brakeDust(truck.position);
+        if (registerMountainTruckStopped(mountainAmbushCampaign, event.index, time))
+          toast(`第${event.index + 1}辆军车被迫停车 · 注意日军即将分批下车`, 5);
+      }
+      else if (event.type === 'destroyed') {
+        if (registerMountainTruckDestroyed(mountainAmbushCampaign, event.index)) {
+          const truck = mountainAmbushCampaign.trucks[event.index];
+          toast(truck.killedAboard
+            ? `第${event.index + 1}辆军车被炸毁，车内${truck.killedAboard}名日军全部阵亡`
+            : `第${event.index + 1}辆军车被炸毁`, 7);
+        }
+      } else {
+        registerMountainTruckEscaped(mountainAmbushCampaign, event.index);
+        toast(mountainAmbushCampaign.escapedTrucks === 3 ? '再有一辆军车逃出，任务将失败' :
+          `第${mountainAmbushCampaign.escapedTrucks}辆军车已经逃出`, 7);
+      }
+    }
+  }
   for (const transport of entities.vehicles.values()) {
+    if (transport.type === 'truck') continue;
     if (transport.health <= 0) {
       if (transport.type === 'plane' && transport.fall && !transport.fall.grounded && !transport.fall.sunk) {
         const impactHeight = world.impactHeight ?? world.groundHeight;
@@ -3834,6 +4077,12 @@ function personalDestination(actor, target) {
 }
 
 function walkActor(actor, target, speed, dt, sprint = false) {
+  // Mountain infantry keep following their last resolved route every simulation step while
+  // expensive sensing, target selection and cover tactics run at the distance cadence.
+  if (mountainAmbushMode) actor.tactics.mountainMovement = {
+    target: { x: target.x, y: target.y, z: target.z, ...(target.transit ? { transit: true } : {}) },
+    speed, sprint,
+  };
   if (sihangCampaignMode && !actor.friendly && !sihangNorthBank(target, .5))
     target = { ...target, z: sihangRiverBounds(target.x).northZ - .5, y: 0 };
   target = personalDestination(actor, target);
@@ -4017,7 +4266,7 @@ function proneSpaceClear(actor, heading) {
   return true;
 }
 
-function clearAIRifleLine(actor, from, threat) {
+function clearAIRifleLine(actor, from, threat, ignoredVehicleId = null) {
   if (sihangCampaignMode && !actor.friendly && sihangSouthBank(threat)) return null;
   const origin = soldierRifleMuzzle(actor), muzzle = new THREE.Vector3(origin.x, origin.y, origin.z);
   const nearbyFriend = actorGrid.near(actor.position.x, actor.position.z, muzzle.distanceTo(threat)).some(other => {
@@ -4034,7 +4283,8 @@ function clearAIRifleLine(actor, from, threat) {
     return segment.fraction > 0 && segment.fraction < 1 && segment.distance < .48 &&
       lineY > person.position.y && lineY < person.position.y + (person.userData.ageGroup === 'child' ? 1.15 : 1.7);
   });
-  return !nearbyFriend && !civilianInLine && hasLine(from, muzzle, 2) && hasLine(muzzle, threat, 75) ? muzzle : null;
+  return !nearbyFriend && !civilianInLine && hasLine(from, muzzle, 2) &&
+    hasLine(muzzle, threat, 75, ignoredVehicleId) ? muzzle : null;
 }
 
 function fightFromCover(actor, target, dt, tankCover = null, stationary = false) {
@@ -4218,7 +4468,8 @@ function fightFromCover(actor, target, dt, tankCover = null, stationary = false)
   if (actor.nativeMotion && !fixedWindow) {
     const moving = actor.locomotion.speed > .1 || actor.turningThisStep;
     if (moving || (t.postureNeedsChoice || time >= (t.postureDecisionAt ?? 0)) && aiDecisions.take('posture', actor)) {
-      t.postureDecisionAt = time + .35;
+      t.postureDecisionAt = time + (mountainAmbushMode
+        ? mountainPostureDecisionInterval(actor, camera.position) : .35);
       const heading = Math.atan2(position.x - threat.x, position.z - threat.z);
       const suppressed = time < t.suppressedUntil, distance = position.distanceTo(threat);
       const wall = !moving ? wallFiringContact(position, heading, world.town.pieces) : null;
@@ -4268,7 +4519,7 @@ function fightFromCover(actor, target, dt, tankCover = null, stationary = false)
       threat.copy(observed);
       t.engagementPoint = { ...observed };
       if (Math.abs(headingError(actor.heading, Math.atan2(position.x - threat.x, position.z - threat.z))) > AI_TURN.fireAngle) return null;
-      muzzle = clearAIRifleLine(actor, from, threat);
+      muzzle = clearAIRifleLine(actor, from, threat, target.vehicleId);
       if (!muzzle) return null;
       firingOptions = actor.nativeMotion ? (t.eligiblePoses ?? []).filter(pose =>
         postureFireLine(actor, position, pose, threat)) : [];
@@ -4304,9 +4555,17 @@ function fightFromCover(actor, target, dt, tankCover = null, stationary = false)
   combatSounds.push({ id: ++soundSerial, friendly: actor.friendly, x: muzzle.x, y: muzzle.y, z: muzzle.z, time, radius: 40 });
   if (combatSounds.length > 32) combatSounds.shift();
   if (battleRandom() < rifleAIHitChance(distance, suppressed)) {
-    const hit = soldierHits.raycast(target, time, muzzle, threat.clone().sub(muzzle).normalize(), bodyRay);
-    if (hit && hit.distance <= 75 && hasLine(muzzle, hit.point, 75)) {
-      hurt(target, TYPES.infantry.damage, source, 'rifle', hit.object.userData.hitZone, hit.point.clone().sub(muzzle));
+    if (target.targetKind === 'soft-vehicle' && target.vehicleId) {
+      if (target.health > 0 && hasLine(muzzle, threat, 75, target.vehicleId)) {
+        const normal = muzzle.clone().sub(threat).normalize();
+        combatEvents.publish('impact', { position: threat.clone(), kind: 'generic', normal, source }, time);
+        damageVehicle(target, TYPES.infantry.damage, source, 'rifle', 'cab');
+      }
+    } else {
+      const hit = soldierHits.raycast(target, time, muzzle, threat.clone().sub(muzzle).normalize(), bodyRay);
+      if (hit && hit.distance <= 75 && hasLine(muzzle, hit.point, 75)) {
+        hurt(target, TYPES.infantry.damage, source, 'rifle', hit.object.userData.hitZone, hit.point.clone().sub(muzzle));
+      }
     }
   }
 }
@@ -4772,6 +5031,58 @@ function operateAIDischarger(actor, dt) {
   return true;
 }
 
+function tryMountainAIMortar(actor, dt) {
+  const mortar = actor.mortar;
+  if (!mountainAmbushMode || !actor.friendly || actor.id === entities.control.soldierId || !mortar || !mortar.ammo)
+    return false;
+  const stoppedTrucks = mountainConvoy.trucks.filter(record => record.state === 'stopped')
+    .map(record => entities.vehicles.get(record.id)).filter(vehicle => vehicle?.health > 0);
+  const target = chooseMountainMortarTarget(actor, [...enemies.filter(enemy => enemy.health > 0), ...stoppedTrucks],
+    friendlyForces.filter(friend => friend.health > 0));
+  if (!target) {
+    if (mortar.phase !== 'carrying') stowMortar(mortar);
+    return false;
+  }
+  const targetPosition = target.position ?? target;
+  cancelAIMelee(actor); resetAIRifleAim(actor.aiRifle, 'mountain-mortar'); releaseWeaponMount(actor.weaponMount);
+  actor.tactics.mode = 'mountain-mortar'; actor.stance = 'crouched'; actor.firingPose = 'kneeling';
+  stopLocomotion(actor.locomotion);
+  advanceAITurn(actor, Math.atan2(actor.position.x - targetPosition.x, actor.position.z - targetPosition.z), dt);
+  if (mortar.phase === 'carrying') {
+    mortar.phase = 'setting-up'; mortar.setupUntil = time + MORTAR.setupSeconds;
+    mortar.anchor = { x: actor.position.x, y: actor.position.y, z: actor.position.z };
+    return true;
+  }
+  if (mortar.phase === 'setting-up') {
+    if (time < mortar.setupUntil) return true;
+    mortar.phase = 'ready';
+  }
+  if (time < mortar.nextShot || shells.length >= PROJECTILE_LIMIT ||
+    shells.filter(shell => shell.source.weaponClass === 'mortar' && shell.source.credit === 'ally').length >= 2) return true;
+  // Recheck the danger radius at the instant of firing so an advancing demolition soldier
+  // cannot walk under a shell selected during the setup animation.
+  const safeTarget = chooseMountainMortarTarget(actor, [target],
+    friendlyForces.filter(friend => friend.health > 0));
+  if (!safeTarget) { stowMortar(mortar); return false; }
+  const aim = safeTarget.position ?? safeTarget;
+  const destination = { x: aim.x, y: world.groundHeight(aim.x, aim.z) + .15, z: aim.z };
+  const start = new THREE.Vector3(actor.position.x, actor.position.y + .68, actor.position.z);
+  const source = captureAttackSource(entities, actor, mortar);
+  const distance = Math.hypot(destination.x - start.x, destination.z - start.z);
+  const shell = createProjectile({ id: `shell-${++projectileSerial}`, source, start, target: destination, firedAt: time,
+    duration: 1.6 + distance / 35, damage: MORTAR.damage, radius: MORTAR.radius });
+  shell.blastKind = MORTAR.blastKind;
+  const mesh = new THREE.Mesh(projectileGeometry, shellMaterial);
+  mesh.userData.projectileId = shell.id; mesh.position.copy(shell.position); scene.add(mesh);
+  shellViews.set(shell.id, mesh); shells.push(shell);
+  mortar.ammo--; mortar.nextShot = time + MORTAR.reloadSeconds;
+  combatEvents.publish('shot', { source, weaponType: 'mortar', start,
+    end: new THREE.Vector3(destination.x, destination.y, destination.z), sound: 'blast', recoil: 0 }, time);
+  combatSounds.push({ id: ++soundSerial, friendly: true, x: start.x, y: start.y, z: start.z, time, radius: 65 });
+  if (combatSounds.length > 32) combatSounds.shift();
+  return true;
+}
+
 function updateAI(dt) {
   dischargerQueryBudget = 2;
   sihangSupportContext = sihangCampaignMode && sihangCampaign.stage === 'sihang-defense' && !sihangCampaign.outcome
@@ -4813,7 +5124,7 @@ function updateAI(dt) {
   const yaw = controlPose.yaw;
   const objective = objectives.find(p => !p.captured) ?? objectives[0];
   if (time >= assaultAssignmentAt && (!encirclementMode || encirclement.phase === 1)) {
-    const assigned = nanjingCampaignMode
+    const assigned = mountainAmbushMode ? [] : nanjingCampaignMode
       ? formations.filter(formation => formation.team === 'enemy' && !formation.aerialSupport)
       : assignAssaultObjectives(formations, objectives);
     for (const formation of assigned) {
@@ -4827,8 +5138,8 @@ function updateAI(dt) {
     }
     assaultAssignmentAt = time + 5;
   }
-  actorGrid.rebuild(allForces);
   trafficReservations.clear();
+  actorGrid.rebuild(allForces);
   trafficGrid.rebuild(allForces.map(actor => {
     const previous = actor.tactics.trafficPosition;
     const waypoint = actor.path?.[0], dx = waypoint ? waypoint.x - actor.position.x : 0,
@@ -4836,7 +5147,8 @@ function updateAI(dt) {
     const snapshot = { id: actor.id, health: actor.health, vehicleId: actor.vehicleId,
       position: { x: actor.position.x, y: actor.position.y, z: actor.position.z }, heading: actor.heading,
       tactics: { id: actor.tactics.id }, locomotion: { speed: actor.locomotion.speed },
-      velocity: previous && dt > 0 ? { x: (actor.position.x - previous.x) / dt, z: (actor.position.z - previous.z) / dt } : { x: 0, z: 0 },
+      velocity: previous && dt > 0 ? { x: (actor.position.x - previous.x) / dt,
+        z: (actor.position.z - previous.z) / dt } : { x: 0, z: 0 },
       intent: length > .01 ? { x: dx / length, z: dz / length } : null };
     actor.tactics.trafficPosition = { x: actor.position.x, z: actor.position.z };
     return snapshot;
@@ -4890,6 +5202,12 @@ function updateAI(dt) {
       actor.tactics.traffic = actor.tactics.followGuard = null;
       resetAIRifleAim(actor.aiRifle, 'controlled'); continue;
     }
+    if (mountainAmbushMode && mountainAmbushCampaign.stage === 'waiting' && actor.friendly) {
+      actor.target = actor.path = actor.pathGoal = null; actor.stance = 'crouched'; actor.firingPose = 'kneeling';
+      actor.tactics.mode = 'ambush-hidden'; actor.tactics.lastSeen = null;
+      stopLocomotion(actor.locomotion); resetAIRifleAim(actor.aiRifle, 'ambush-hidden');
+      continue;
+    }
     if (actor.friendly && operateAIEmplacement(actor, dt)) continue;
     if (actor.traversal.kind !== 'grounded') {
       cancelAIMelee(actor);
@@ -4898,10 +5216,23 @@ function updateAI(dt) {
       actor.rifleReady = false;
       continue;
     }
+    const tactics = actor.tactics, previousCover = tactics.cover;
+    if (mountainAmbushMode) {
+      const interval = mountainAIUpdateInterval(actor, camera.position);
+      if (!takeMountainAIUpdate(tactics, time, interval)) {
+        const movement = tactics.mountainMovement;
+        if (movement) {
+          actor.locomotion.speed = 0; actor.locomotion.sprinting = false; actor.locomotion.mode = 'idle';
+          actor.aimWalking = false; actor.rifleReady = false; actor.turningThisStep = false;
+          walkActor(actor, movement.target, movement.speed, dt, movement.sprint);
+        }
+        continue;
+      }
+      tactics.mountainMovement = null;
+    }
     actor.locomotion.speed = 0; actor.locomotion.sprinting = false; actor.locomotion.mode = 'idle';
     actor.aimWalking = false;
     actor.rifleReady = false; actor.turningThisStep = false;
-    const tactics = actor.tactics, previousCover = tactics.cover;
     if (finalNanjingWithdrawal && actor.friendly && (!actor.playerUnit || nanjingPlayerFerry()) && !actor.vehicleId && !actor.grenades.action) {
       cancelAIMelee(actor); resetAIRifleAim(actor.aiRifle, 'embarking');
       if (tactics.cover) coverClaims.delete(tactics.cover.id);
@@ -5123,7 +5454,10 @@ function updateAI(dt) {
     if (time >= actor.nextThink && aiDecisions.take('sensor', actor)) {
       const sensingStarted = benchmark ? performance.now() : 0;
       actor.nextThink = time + .6 + battleRandom() * .2;
-      const candidates = actorGrid.near(position.x, position.z, 75)
+      const mountainTrucks = mountainAmbushMode && actor.friendly && mountainAmbushCampaign.stage !== 'waiting'
+        ? [...entities.vehicles.values()].filter(vehicle => vehicle.type === 'truck' && vehicle.health > 0)
+        : [];
+      let candidates = [...actorGrid.near(position.x, position.z, 75), ...mountainTrucks]
         .filter(candidate => {
           if (candidate.friendly === actor.friendly || candidate.health <= 0) return false;
           if (sihangCampaignMode && !actor.friendly && !sihangEnemyTargetAllowed(candidate)) return false;
@@ -5132,14 +5466,19 @@ function updateAI(dt) {
             return false;
           }
           return true;
-        })
-        .sort((a, b) => position.distanceToSquared(a.position) - position.distanceToSquared(b.position)).slice(0, 8);
-      let closest = 75, closestObservation = null;
+        });
+      candidates = (mountainAmbushMode && actor.friendly
+        ? rankMountainAmbushTargets(actor, candidates, candidate => position.distanceTo(candidate.position))
+        : candidates.sort((a, b) => position.distanceToSquared(a.position) - position.distanceToSquared(b.position))).slice(0, 8);
+      let closest = 75, closestScore = mountainAmbushMode && actor.friendly ? Infinity : 75;
+      let closestObservation = null;
       actor.target = null;
       for (const candidate of candidates) {
         if (candidate.health <= 0) continue;
         const to = targetAimPoint(candidate);
         const distance = from.distanceTo(to);
+        const targetScore = mountainAmbushMode && actor.friendly
+          ? mountainAmbushTargetScore(actor, candidate, distance) : distance;
         const angle = Math.atan2(position.x - to.x, position.z - to.z);
         const rampartSentry = gateDefender && position.y > 7;
         const coveringRetreat = encirclementMode && encirclement.phase === 2 &&
@@ -5148,13 +5487,14 @@ function updateAI(dt) {
         const inView = rampartSentry || distance < 9 || Math.cos(angle - actor.heading) > .25 ||
           time < tactics.suppressedUntil || coveringRetreat;
         const armorCandidate = candidate.targetKind === 'closed-armor' && actor.grenades.packs > 0;
-        if (inView && (distance < closest || armorCandidate)) {
+        if (inView && (targetScore < closestScore || armorCandidate)) {
           const observed = visibleTargetPoint(candidate, point => hasLine(from, point, 75, candidate.vehicleId));
           if (candidate.id === tactics.threatId) tactics.lastSightCheck = { time, targetId: candidate.id, visible: Boolean(observed) };
           if (observed) {
             if (armorCandidate) tactics.seenArmor = { vehicleId: candidate.vehicleId, time };
-            if (distance < closest) {
+            if (targetScore < closestScore) {
               closest = from.distanceTo(observed);
+              closestScore = targetScore;
               closestObservation = observed;
               actor.target = candidate;
             }
@@ -5196,6 +5536,73 @@ function updateAI(dt) {
         advanceAITurn(actor, 0, dt);
         actor.stance = 'crouched'; actor.firingPose = 'crouched';
       }
+      continue;
+    }
+    if (mountainAmbushMode && actor.friendly && mountainAmbushCampaign.stage !== 'waiting') {
+      if (tryMountainAIMortar(actor, dt)) { settleActorSupport(actor); continue; }
+      if (tryAIThrowable(actor, target, dt)) continue;
+      if (target) {
+        actor.buildProgress = 0;
+        fightFromCover(actor, target, dt, null, true);
+      } else {
+        cancelAIMelee(actor); resetAIRifleAim(actor.aiRifle, 'ambush-post');
+        const searcher = [1, 2, 3, 7].includes(actor.index);
+        const survivor = mountainAmbushCampaign.stage === 'resolution' && searcher
+          ? mountainResolutionSearchTarget(actor, enemies) : null;
+        const post = survivor ? { x: survivor.position.x,
+          y: world.walkHeight(survivor.position.x, survivor.position.z, actor.position.y), z: survivor.position.z }
+          : { x: actor.spawnPosition.x, y: world.walkHeight(actor.spawnPosition.x,
+            actor.spawnPosition.z, actor.position.y), z: actor.spawnPosition.z };
+        if (survivor) {
+          tactics.mode = 'mop-up-search'; actor.stance = 'standing'; actor.firingPose = null;
+          walkActor(actor, post, 3.2, dt, true);
+        } else if (Math.hypot(position.x - post.x, position.z - post.z) > 4.5) {
+          tactics.mode = 'return-to-ambush-post'; actor.stance = 'standing'; actor.firingPose = null;
+          walkActor(actor, post, 2.7, dt);
+        } else {
+          actor.path = actor.pathGoal = null; pathRequests.delete(tactics.id);
+          stopLocomotion(actor.locomotion); tactics.mode = 'ambush-overwatch';
+          actor.stance = 'crouched'; actor.firingPose = 'kneeling';
+          const watch = [...entities.vehicles.values()].filter(vehicle => vehicle.type === 'truck' && vehicle.health > 0)
+            .sort((a, b) => actor.position.distanceToSquared(a.position) - actor.position.distanceToSquared(b.position))[0];
+          const road = watch?.position ?? mountainRoutePoint(Math.max(0, Math.min(200, (112 - actor.position.x) * 1.05)));
+          advanceAITurn(actor, Math.atan2(actor.position.x - road.x, actor.position.z - road.z), dt);
+        }
+      }
+      settleActorSupport(actor);
+      continue;
+    }
+    if (mountainAmbushMode && !actor.friendly && tactics.mountainDismount) {
+      const duty = tactics.mountainDismount;
+      if (tryAIThrowable(actor, target, dt) || tryAIMelee(actor, target, dt)) continue;
+      const postDistance = Math.hypot(position.x - duty.x, position.z - duty.z);
+      const mustReachPost = duty.batchIndex === 3 ? postDistance > .8 : postDistance > (target ? 2.6 : .8);
+      if (mustReachPost) {
+        tactics.mode = duty.mode; actor.stance = 'standing'; actor.firingPose = null;
+        resetAIRifleAim(actor.aiRifle, 'dismount-moving');
+        walkActor(actor, { x: duty.x, y: world.walkHeight(duty.x, duty.z, position.y), z: duty.z },
+          duty.batchIndex === 3 ? 3.5 : 3, dt, duty.batchIndex === 3);
+      } else if (target) {
+        tactics.mode = `${duty.mode}-fire`;
+        updateInfantryAimPitch(actor, targetAimPoint(target), soldierRifleMuzzle(actor), dt);
+        fightFromCover(actor, target, dt, null, true);
+      } else {
+        const pursuer = mountainAmbushCampaign.stage === 'resolution'
+          ? mountainResolutionSearchTarget(actor, friendlyForces) : null;
+        if (pursuer) {
+          resetAIRifleAim(actor.aiRifle, 'last-stand-moving');
+          tactics.mode = 'last-stand-advance'; actor.stance = 'standing'; actor.firingPose = null;
+          walkActor(actor, { x: pursuer.position.x,
+            y: world.walkHeight(pursuer.position.x, pursuer.position.z, actor.position.y), z: pursuer.position.z },
+          2.8, dt);
+        } else {
+          actor.path = actor.pathGoal = null; pathRequests.delete(tactics.id);
+          stopLocomotion(actor.locomotion); resetAIRifleAim(actor.aiRifle, 'dismount-post');
+          tactics.mode = `${duty.mode}-hold`; actor.stance = 'crouched'; actor.firingPose = 'kneeling';
+          advanceAITurn(actor, duty.heading, dt);
+        }
+      }
+      settleActorSupport(actor);
       continue;
     }
     if (sihangCampaignMode) {
@@ -5414,7 +5821,7 @@ function updateAI(dt) {
     populationRefreshAt = time + 1;
     const retainActor = actor => {
       if (actor.health > 0) return true;
-      if (!corpses.has(actor.id)) clearActors([actor]);
+      if (!corpses.has(actor.id) && !actor.casualtyQueued) clearActors([actor]);
       return false;
     };
     enemies = enemies.filter(retainActor);
@@ -5478,6 +5885,58 @@ function updateSihangMission(dt) {
     }
     showOverlay(sihangCampaign.outcome === 'evacuated' ? 'victory' : 'defeat');
   }
+}
+
+function spawnMountainPassengerBatch(batch) {
+  const formation = formations.find(item => item.team === 'enemy' && item.truckIndex === batch.truckIndex &&
+    item.batchIndex === batch.batchIndex);
+  const truck = entities.vehicles.get(`mountain-truck-${batch.truckIndex + 1}`);
+  const point = spawnPoints.find(item => item.id === formation?.spawnId);
+  if (!formation || !truck || !point || formation.active) return false;
+  const side = batch.batchIndex === 3 ? 0 : batch.batchIndex % 2 ? -1 : 1;
+  const c = Math.cos(truck.heading), s = Math.sin(truck.heading);
+  const lateral = side * 3.15, tail = side === 0 ? 3.6 : (batch.batchIndex - 1) * .9;
+  point.x = truck.position.x + c * lateral + s * tail;
+  point.z = truck.position.z - s * lateral + c * tail;
+  point.altitude = world.groundHeight(point.x, point.z);
+  formation.active = true; formation.respawnEnabled = true;
+  if (!formation.scoreRegistered) { registerBattleScore(formation); formation.scoreRegistered = true; }
+  const spawned = spawnFormation(formation, true);
+  if (spawned) {
+    formation.respawnEnabled = false;
+    for (const [memberIndex, actor] of formation.members.entries()) actor.tactics.mountainDismount =
+      mountainDismountAssignment({ truckIndex: batch.truckIndex, batchIndex: batch.batchIndex, memberIndex,
+        position: truck.position, heading: truck.heading });
+  }
+  return spawned;
+}
+
+function updateMountainAmbushMission(dt) {
+  const warningCount = mountainAmbushCampaign.warnings.length;
+  const pendingBeforeSpawn = formations.filter(item => item.team === 'enemy' && item.active && item.generation === 0)
+    .reduce((total, item) => total + item.memberCount, 0);
+  const activeEnemies = enemies.filter(actor => actor.health > 0).length + pendingBeforeSpawn;
+  mountainBalancePeak = Math.max(mountainBalancePeak, activeEnemies);
+  for (const batch of takeMountainPassengerBatches(mountainAmbushCampaign, time,
+    { activeEnemies, maxActiveEnemies: MOUNTAIN_AMBUSH_RULES.maxActiveEnemies })) {
+    const spawned = spawnMountainPassengerBatch(batch);
+    if (spawned && !mountainAmbushCampaign.dismountCalloutShown) {
+      mountainAmbushCampaign.dismountCalloutShown = true;
+      toast('日军正从车体两侧和车尾下车 · 机枪压制道路，爆破兵接近车辆', 7);
+    }
+  }
+  if (mountainAmbushCampaign.warnings.length > warningCount)
+    toast(mountainAmbushCampaign.warnings.at(-1), 8);
+  const playerSquad = formations.find(item => item.player)?.members ?? [];
+  const pendingEnemies = formations.filter(item => item.team === 'enemy' && item.active && item.generation === 0)
+    .reduce((total, item) => total + item.memberCount, 0);
+  const outcome = advanceMountainAmbushCampaign(mountainAmbushCampaign, dt, {
+    playerSquadAlive: playerSquad.some(actor => actor.health > 0),
+    remainingEnemies: enemies.filter(actor => actor.health > 0).length + pendingEnemies,
+  });
+  if (outcome) saveMountainBalanceRecord();
+  if (outcome && !battleEnding.fading && !battleEnding.complete)
+    showOverlay(outcome === 'victory' ? 'victory' : 'defeat');
 }
 
 function updateObjectives(dt) {
@@ -6151,6 +6610,12 @@ function updateEffects(dt) {
     }
     const t = Math.max(0, (time - effect.bornAt) / effect.life);
     effect.lastAt = Math.max(time, effect.bornAt);
+    if (effect.kind === 'brake-dust') {
+      effect.object.position.addScaledVector(effect.velocity, dt);
+      effect.object.scale.addScalar(dt * .5);
+      effect.object.material.opacity = (1 - t) * .38;
+      continue;
+    }
     effect.object.material.opacity = (1 - t) * .8;
   }
   combatFeedback.update(dt);
@@ -6184,7 +6649,7 @@ function drawRadar(ctx = radarContext, deployment = false) {
   for (let i = 0; i < size; i += 22) {
     ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, size); ctx.moveTo(0, i); ctx.lineTo(size, i); ctx.stroke();
   }
-  if (!nanjingCampaignMode && !sihangCampaignMode) {
+  if (!nanjingCampaignMode && !sihangCampaignMode && !mountainAmbushMode) {
     ctx.fillStyle = '#88785c';
     ctx.beginPath();
     for (const side of [-1, 1]) for (let i = 0; i <= 55; i++) {
@@ -6194,6 +6659,20 @@ function drawRadar(ctx = radarContext, deployment = false) {
       else ctx.lineTo(px, pz);
     }
     ctx.closePath(); ctx.fill();
+  }
+  if (mountainAmbushMode) {
+    ctx.strokeStyle = '#b8a171'; ctx.lineWidth = 5; ctx.beginPath();
+    for (const [index, point] of MOUNTAIN_AMBUSH_ROUTE.entries()) {
+      const [x, z] = map(point.x, point.z);
+      if (!index) ctx.moveTo(x, z); else ctx.lineTo(x, z);
+    }
+    ctx.stroke();
+    for (const record of mountainConvoy.trucks) {
+      if (record.state === 'escaped') continue;
+      const truck = entities.vehicles.get(record.id); if (!truck) continue;
+      const [x, z] = map(truck.position.x, truck.position.z);
+      ctx.fillStyle = record.state === 'stopped' ? '#d9bc7e' : '#ed9d8b'; ctx.fillRect(x - 2, z - 3, 4, 6);
+    }
   }
   if (sihangCampaignMode) {
     const rect = (minX, minZ, width, depth, color) => {
@@ -6534,7 +7013,21 @@ function updateHUD() {
     $('movement-status').classList.toggle('exhausted', motion.exhausted);
   }
   const position = allies[current].position;
-  if (sihangCampaignMode) {
+  if (mountainAmbushMode) {
+    const moving = mountainConvoy.trucks.filter(truck => truck.state === 'moving').length;
+    const playerMembers = formations.find(formation => formation.player)?.members ?? allies;
+    const playerAlive = playerMembers.filter(actor => actor.health > 0).length;
+    const waiting = mountainAmbushCampaign.stage === 'waiting';
+    $('encirclement-warning').hidden = mountainAmbushCampaign.escapedTrucks < 3;
+    $('encirclement-warning').textContent = '再有一辆军车逃出，任务将失败';
+    $('objectives').textContent = `本班存活：${playerAlive}/${playerMembers.length}　车队剩余：${moving}　已截停：${mountainAmbushCampaign.stoppedTrucks}　已摧毁：${mountainAmbushCampaign.destroyedTrucks}　车内歼灭：${mountainAmbushCampaign.killedAboard}　已逃出：${mountainAmbushCampaign.escapedTrucks} / 3`;
+    $('objective-title').textContent = waiting ? '等待车队进入伏击区' :
+      mountainAmbushCampaign.stage === 'resolution' ? '清剿道路区域残敌' : '伏击开始 · 阻止军车驶出';
+    $('objective-help').textContent = waiting ? '由你打响第一枪 · 友军保持隐蔽' :
+      `每车20名日军 · 道路区域残敌 ${enemies.filter(actor => actor.health > 0).length} 人`;
+    document.querySelector('.objective-banner').hidden = false;
+    document.querySelector('.capture-track').hidden = true;
+  } else if (sihangCampaignMode) {
     const defense = sihangCampaign.stage === 'sihang-defense', point = objectives[0];
     $('encirclement-warning').hidden = true;
     $('objectives').textContent = `四行仓库 · 参战 ${sihangCampaign.deployed}/400 · 后备 ${sihangCampaign.reserve}`;
@@ -6802,22 +7295,30 @@ function advanceBattleStep(dt, presentationTime) {
   if (benchmark) { telemetry.add('playerMs', performance.now() - started); started = performance.now(); }
   if (activeStates.has(state)) {
     // Vehicles have finished moving. Reuse read-only candidates only during this synchronous infantry pass.
+    const aiLogicStarted = benchmark ? performance.now() : 0;
     movementCollision.beginStablePass();
     try { performanceDiagnostics.measure('ai', () => updateAI(dt)); }
     finally { movementCollision.endStablePass(); }
+    if (benchmark) telemetry.add('aiLogicMs', performance.now() - aiLogicStarted);
   }
   // Sample the completed AI movement/turn, not last step's heading and speed.
+  const motionStarted = benchmark ? performance.now() : 0;
   performanceDiagnostics.measure('motion', () => {
     for (const actor of allForces) if (actor.nativeMotion && actor.health > 0 &&
       (state !== 'playing' || actor !== controlledSoldier(entities))) {
-      updateAIWeaponClearance(actor);
-      advanceNraMotion(actor, dt);
+      const motionDt = nativeMotionCadenceStep(actor, dt, camera.position);
+      if (motionDt) {
+        updateAIWeaponClearance(actor);
+        advanceNraMotion(actor, motionDt);
+      }
     }
   });
+  if (benchmark) telemetry.add('motionMs', performance.now() - motionStarted);
   if (activeStates.has(state)) updateBattleBoundary(dt);
   if (benchmark) { telemetry.add('aiMs', performance.now() - started); started = performance.now(); }
   if (activeStates.has(state)) performanceDiagnostics.measure('objectives', () => {
-    if (sihangCampaignMode) {
+    if (mountainAmbushMode) updateMountainAmbushMission(dt);
+    else if (sihangCampaignMode) {
       world.updateCivilians(dt, time);
       updateSihangMission(dt);
     } else if (nanjingCampaignMode) {
@@ -6836,9 +7337,18 @@ function advanceBattleStep(dt, presentationTime) {
 }
 
 function cleanupBattleCorpses() {
-  if (time >= corpseCleanupAt) {
+  if (time >= corpseCleanupAt || activeCorpseRules.hardLimit !== undefined && corpses.size > activeCorpseRules.hardLimit) {
     corpseCleanupAt = time + 1;
-    for (const actor of expiredCorpses([...corpses.values(), ...civilianCorpses.values()], time)) {
+    const all = [...corpses.values(), ...civilianCorpses.values()];
+    const expired = expiredCorpses(all, time, activeCorpseRules), expiredIds = new Set(expired.map(actor => actor.id));
+    const remaining = all.filter(actor => !expiredIds.has(actor.id));
+    const overflow = activeCorpseRules.hardLimit === undefined ? [] : overflowCorpses(remaining, activeCorpseRules, actor => {
+      const position = actor.position ?? actor.civilian?.position;
+      if (!position) return 0;
+      const offscreen = !aiDecisionView.intersects(position, 2);
+      return Number(offscreen) * 100000 + camera.position.distanceTo(position) * 100 + time - actor.casualty.time;
+    });
+    for (const actor of [...expired, ...overflow]) {
       if (actor.civilian) {
         actor.civilian.visible = false; civilianCorpses.delete(actor.id);
       } else {
@@ -6911,6 +7421,11 @@ function tick(now) {
       advanceBattleStep(dt, presentationTime);
       stepWorkBudget.recordStep(stepStarted, performance.now());
     }
+    const corpsePresentationStarted = benchmark ? performance.now() : 0;
+    prepareNextCorpsePresentation();
+    if (activeCorpseRules.hardLimit !== undefined && corpses.size > activeCorpseRules.hardLimit)
+      cleanupBattleCorpses();
+    if (benchmark) telemetry.add('corpsePresentationMs', performance.now() - corpsePresentationStarted);
     const started = benchmark ? performance.now() : 0;
     if (time >= hudAt) { performanceDiagnostics.measure('hud', updateHUD); hudAt = time + .12; }
     renderWeaponReload();
@@ -6952,9 +7467,12 @@ function tick(now) {
   updateSupportGripMarkers();
   performanceDiagnostics.measure('presentation', () => {
     const settings = graphics.snapshot;
-    const detailLimit = settings.automaticLevel === 3 ? 1 : settings.automaticLevel === 2 ? 2 : undefined;
-    nraCharacter?.update(displayed.filter(actor => actor.team === 'friendly'), time, entities.control.soldierId, settings.preset, { detailLimit });
-    ijaCharacter?.update(displayed.filter(actor => actor.team === 'enemy'), time, entities.control.soldierId, settings.preset, { detailLimit });
+    const detailLimit = historicalForceDetailLimit(settings.automaticLevel, mountainAmbushMode);
+    const corpseCoarseDistance = mountainAmbushMode ? 6 : null;
+    nraCharacter?.update(displayed.filter(actor => actor.team === 'friendly'), time, entities.control.soldierId,
+      settings.preset, { detailLimit, corpseCoarseDistance });
+    ijaCharacter?.update(displayed.filter(actor => actor.team === 'enemy'), time, entities.control.soldierId,
+      settings.preset, { detailLimit, corpseCoarseDistance });
   });
   const supportActor = controlledSoldier(entities), supportPoint = emplacements.get(supportActor?.emplacementId);
   if (supportViewHands) {
@@ -6976,7 +7494,24 @@ function tick(now) {
     enabled: activeFrame && !document.hidden && automaticQuality.snapshot.level === 3, budgetMs: 1, maxChunks: 128,
   }));
   if (isolationMode === 'no-draw') renderer.info.reset();
-  else performanceDiagnostics.measure('render', () => renderer.render(scene, camera));
+  else {
+    if (benchmark) {
+      benchmarkNewDrawPresentations = [];
+      scene.traverseVisible(object => {
+        if (!object.geometry || object.isInstancedMesh && object.count === 0) return;
+        const materials = (Array.isArray(object.material) ? object.material : [object.material]).filter(Boolean);
+        const morph = object.morphTexture ? 'morph-texture' : Object.keys(object.geometry.morphAttributes ?? {}).length ? 'morph' : 'static';
+        const key = `${object.geometry.uuid}|${materials.map(material => material.uuid).join(',')}|${morph}`;
+        if (benchmarkPresentedDraws.has(key)) return;
+        benchmarkPresentedDraws.add(key);
+        benchmarkNewDrawPresentations.push({ name: object.name || object.parent?.name || object.type,
+          type: object.type, geometry: object.geometry.type, materials: materials.map(material => material.type), morph,
+          instances: object.isInstancedMesh ? object.count : null,
+          geometryLod: object.userData.geometryLod ?? null, wreckBatch: Boolean(object.userData.wreckBatch) });
+      });
+    }
+    performanceDiagnostics.measure('render', () => renderer.render(scene, camera));
+  }
   const renderEnded = benchmark ? performance.now() : 0;
   if (benchmark && activeFrame) {
     renderIsolation.mode = isolationMode;
@@ -6992,17 +7527,28 @@ function tick(now) {
       aiDecisions: aiDecisions.snapshot,
       shaderPrograms: renderer.info.programs.length,
       renderIsolation: isolationMode,
+      resources: { geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures },
+      newDrawPresentations: benchmarkNewDrawPresentations,
+      qualityLevel: automaticQuality.snapshot.level,
       simulationSteps: simulationClock.snapshot.stepsThisFrame, simulationBacklogSeconds: simulationClock.snapshot.pendingSeconds,
       activeSeconds: simulationClock.snapshot.activeSeconds,
       oldestPathWaitSeconds: pathRequests.size ? Math.max(...[...pathRequests.values()].map(request => time - request.requestedAt)) : 0,
       friendlyAlive: friendlyForces.filter(actor => actor.health > 0).length,
       enemyAlive: enemies.filter(actor => actor.health > 0).length, drawCalls: renderer.info.render.calls,
-      triangles: renderer.info.render.triangles, effects: effects.length, shells: shells.length };
+      triangles: renderer.info.render.triangles, effects: effects.length, shells: shells.length, corpses: corpses.size,
+      pendingCorpses: corpsePresentationQueue.length,
+      mountainAmbush: mountainAmbushCampaign ? { stage: mountainAmbushCampaign.stage,
+        escaped: mountainAmbushCampaign.escapedTrucks, stopped: mountainAmbushCampaign.stoppedTrucks,
+        destroyed: mountainAmbushCampaign.destroyedTrucks, killedAboard: mountainAmbushCampaign.killedAboard } : null };
     frameDetails.callbackEndedAt = performance.now();
     frameDetails.callbackMs = frameDetails.callbackEndedAt - callbackEnteredAt;
     telemetry.end(frameDetails);
   }
   performanceDiagnostics.finishFrame(state);
+  if (awaitingInitialPresentation && activeStates.has(state)) {
+    awaitingInitialPresentation = false;
+    simulationClock.setActive(true, performance.now());
+  }
   requestAnimationFrame(tick);
 }
 
@@ -7061,6 +7607,26 @@ $('resume').addEventListener('click', () => {
   bindControlInput();
   $('overlay').hidden = true;
   lockMouse();
+});
+$('retry-mission').addEventListener('click', () => {
+  if (!['victory', 'defeat', 'draw'].includes(state) || !battleEnding.complete) return;
+  location.reload();
+});
+$('mountain-balance-copy').addEventListener('click', async () => {
+  if (!mountainAmbushMode || !mountainAmbushCampaign?.outcome) return;
+  const report = createMountainBalanceReport(mountainBalanceStore.snapshot.records, { build: buildStamp });
+  const text = JSON.stringify(report, null, 2), field = $('mountain-balance-export');
+  const status = $('mountain-balance-copy-status');
+  field.value = text;
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error('浏览器不支持剪贴板写入');
+    await navigator.clipboard.writeText(text);
+    field.hidden = true;
+    status.textContent = `已复制 ${report.summary.rounds} 局平衡记录；尚未发送给任何人。`;
+  } catch (error) {
+    field.hidden = false; field.focus(); field.select();
+    status.textContent = `自动复制失败：${error.message}。已选中记录，请按 Ctrl+C 手动复制。`;
+  }
 });
 $('back-menu').addEventListener('click', () => {
   setGameState('menu');
@@ -7472,15 +8038,23 @@ document.addEventListener('keyup', event => {
     held.orderStarted = null;
   }
 });
-canvas.addEventListener('contextmenu', event => event.preventDefault());
+document.addEventListener('contextmenu', event => {
+  if (['playing', 'transferring'].includes(state)) event.preventDefault();
+}, { capture: true });
+document.addEventListener('auxclick', event => {
+  if (event.button === 2 && ['playing', 'transferring'].includes(state)) event.preventDefault();
+}, { capture: true });
 canvas.addEventListener('mousedown', event => {
   if (!fatal && state === 'playing') initAudio();
   if (fatal || state !== 'playing' || !$('scoreboard').hidden) return;
+  if (event.button === 0 || event.button === 2) event.preventDefault();
   if (event.button === 0) {
     if (document.pointerLockElement !== canvas && !held.secondary) lockMouse();
     dispatchControlCommand('pressFire');
   }
   if (event.button === 2) {
+    rightAimGraceUntil = performance.now() + 2000;
+    if (document.pointerLockElement !== canvas) lockMouse();
     dispatchControlCommand('pressAim');
   }
 });
@@ -7489,7 +8063,11 @@ document.addEventListener('mouseup', event => {
     playerInput.releaseFire();
     if (state === 'playing' && controlledSoldier(entities)?.grenades.action) dispatchControlCommand('releaseGrenade');
   }
-  if (event.button === 2) { held.secondary = false; held.aiming = false; }
+  if (event.button === 2) {
+    event.preventDefault(); rightAimGraceUntil = Math.max(rightAimGraceUntil, performance.now() + 1000);
+    held.secondary = false; held.aiming = false;
+    if (state === 'playing' && document.pointerLockElement !== canvas) lockMouse();
+  }
 });
 document.addEventListener('mousemove', event => {
   const mortarAim = toolEquipped && controlledSoldier(entities)?.mortar?.phase === 'ready';
@@ -7504,11 +8082,15 @@ document.addEventListener('pointerlockchange', () => {
     scoreboardRestoring = false;
     if (!['playing', 'transferring'].includes(state)) { document.exitPointerLock(); return; }
   }
-  if (scoreboardInteractive || scoreboardRestoring) return;
+  if (scoreboardInteractive || scoreboardRestoring || held.secondary || held.aiming ||
+    performance.now() < rightAimGraceUntil) return;
   if (previouslyCaptured && !hadPointerLock && ['playing', 'transferring'].includes(state)) showOverlay();
 });
 document.addEventListener('pointerlockerror', () => { scoreboardRestoring = false; });
-window.addEventListener('blur', () => { if (['playing', 'transferring'].includes(state)) showOverlay(); });
+window.addEventListener('blur', () => {
+  if (['playing', 'transferring'].includes(state) && !held.secondary && !held.aiming &&
+    performance.now() >= rightAimGraceUntil) showOverlay();
+});
 document.addEventListener('visibilitychange', () => { if (document.hidden && ['playing', 'transferring'].includes(state)) showOverlay(); });
 document.addEventListener('visibilitychange', () => battleEnding.update(performance.now(), true));
 window.addEventListener('resize', () => {
@@ -7534,7 +8116,7 @@ if (queryDiagnostics) {
 
 // A read-only snapshot makes local smoke tests observable without exposing gameplay mutations.
 Object.defineProperty(window, '__battle', { get: () => ({
-  corpses: { rules: CORPSE_RULES, count: corpses.size, members: [...corpses.values()].map(actor => ({
+  corpses: { rules: activeCorpseRules, count: corpses.size, members: [...corpses.values()].map(actor => ({
     id: actor.id, team: actor.team, time: actor.casualty.time, age: time - actor.casualty.time,
     variant: actor.casualty.variant, retainGun: actor.casualty.retainGun,
     offset: actor.casualty.offset ? { ...actor.casualty.offset } : null,
@@ -7564,7 +8146,21 @@ Object.defineProperty(window, '__battle', { get: () => ({
         members: formation.members.length, dischargers: formation.members.filter(actor => actor.discharger).length,
         machineGunners: formation.members.filter(actor => actor.rifle.model === 'type11').length })) },
   staticRescue: staticRescue?.snapshot ?? null,
-  state, type: unit?.type, squadId: unit?.squadId, time, remaining, kills, teamKills, deployments,
+  map: campaign.id, state, type: unit?.type, squadId: unit?.squadId, time, remaining, kills, teamKills, deployments,
+  mountainAmbush: mountainAmbushCampaign ? { stage: mountainAmbushCampaign.stage,
+    outcome: mountainAmbushCampaign.outcome, triggerShotId: mountainAmbushCampaign.triggerShotId,
+    escapedTrucks: mountainAmbushCampaign.escapedTrucks, stoppedTrucks: mountainAmbushCampaign.stoppedTrucks,
+    destroyedTrucks: mountainAmbushCampaign.destroyedTrucks, killedAboard: mountainAmbushCampaign.killedAboard,
+    dismountCalloutShown: mountainAmbushCampaign.dismountCalloutShown,
+    result: mountainAmbushCampaign.outcome ? mountainAmbushResult(mountainAmbushCampaign, {
+      elapsed: mountainAmbushCampaign.elapsed, playerAlive: (formations.find(formation => formation.player)?.members ?? [])
+        .filter(actor => actor.health > 0).length,
+      playerTotal: formations.find(formation => formation.player)?.members.length ?? 11,
+      playerKills: battleStats.snapshot.find(row => row.player)?.total ?? 0,
+    }) : null,
+    balance: mountainBalanceStore.snapshot,
+    progress: campaignProgressStore.snapshot.campaigns['mountain-ambush'] ?? null,
+    trucks: mountainAmbushCampaign.trucks.map(truck => ({ ...truck })) } : null,
   emplacements: [...emplacements.values()].map(point => ({ id: point.id, profile: point.profile,
     x: point.x, z: point.z, yaw: point.yaw, pitch: point.pitch, operatorId: point.operatorId, shots: point.shots,
     heat: point.heat, ammo: point.weapon.ammo, reserve: point.weapon.reserve })),
@@ -7657,7 +8253,8 @@ Object.defineProperty(window, '__battle', { get: () => ({
     flightControl: transport.flightControl ? { ...transport.flightControl } : null,
     fall: transport.fall ? { ...transport.fall, velocity: { ...transport.fall.velocity } } : null,
     aiFlight: transport.aiFlight ? { ...transport.aiFlight } : null,
-    team: transport.team, variant: transport.variant, name: transport.variant === CHI_HA.id ? CHI_HA.name : TYPES[transport.type].name,
+    team: transport.team, variant: transport.variant, name: transport.variant === CHI_HA.id ? CHI_HA.name :
+      transport.type === 'truck' ? '日军运输车' : TYPES[transport.type].name,
     maxHealth: transport.maxHealth, trackDistance: transport.trackDistance, speed: transport.speed,
     ai: transport.ai ? { mode: transport.ai.mode, targetId: transport.ai.targetId, shots: transport.ai.shots,
       objectiveId: transport.ai.objectiveId, goal: transport.ai.goal ? { ...transport.ai.goal } : null,
@@ -7709,7 +8306,7 @@ Object.defineProperty(window, '__battle', { get: () => ({
       memberCount: formation.members.length, alive: formation.members.filter(actor => actor.health > 0).length,
       generation: formation.generation, spawnId: formation.spawnId, objectiveId: formation.objectiveId ?? null,
       assaultCrossing: formation.assaultCrossing ?? null,
-      members: formation.members.map(actor => ({ id: actor.tactics.id, soldierId: actor.id, role: actor.role, weaponModel: actor.rifle.model ?? 'rifle', ammo: actor.rifle.ammo, shots: actor.rifle.shots,
+      members: formation.members.map(actor => ({ id: actor.tactics.id, soldierId: actor.id, role: actor.role, weaponModel: actor.rifle.model ?? 'rifle', ammo: actor.rifle.ammo, mortarAmmo: actor.mortar?.ammo ?? null, shots: actor.rifle.shots,
         x: actor.position.x, y: actor.position.y, z: actor.position.z, health: actor.health, spawnId: actor.spawnId, section: actor.section, spawnClear: actor.spawnClear, spawnPosition: { ...actor.spawnPosition } })) })) },
   performance: { samples: frameTimes.length, averageFrameMs: frameTimes.length ? frameTimes.reduce((sum, value) => sum + value, 0) / frameTimes.length : 0,
     drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
@@ -7865,6 +8462,14 @@ Object.defineProperty(window, '__battleResourceInventory', { get: () => {
 }, configurable: false });
 
 try {
+  if (!nraCharacter && mountainAmbushMode) {
+    setLoadingProgress(92, '最后阶段 · 预编译山道伏击双方简化士兵…');
+    reportLoading('procedural-force-rendering');
+    await soldierRenderer.prepare(renderer, [
+      { friendly: true, weapons: ['rifle', 'sniper', 'zb26'] },
+      { friendly: false, weapons: ['rifle', 'type11'] },
+    ]);
+  }
   setLoadingProgress(92, '最后阶段 · 准备我军人物渲染…');
   reportLoading('friendly-rendering');
   await nraCharacter?.prepare(renderer, { onProgress: ({ completed, total }) =>
@@ -7873,6 +8478,9 @@ try {
   reportLoading('enemy-rendering');
   await ijaCharacter?.prepare(renderer, { onProgress: ({ completed, total }) =>
     setLoadingProgress(Math.floor(96 + 3 * completed / total), `最后阶段 · 准备日军远景 ${completed}/${total}…`) });
+  setLoadingProgress(99, '最后阶段 · 预热爆炸、火焰和烟尘效果…');
+  reportLoading('combat-effects');
+  await combatEffects.prepare(renderer);
 } catch (error) {
   fatalReporter.show(error, { stage: 'character-rendering' });
   throw error;

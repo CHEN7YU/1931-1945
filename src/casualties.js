@@ -4,12 +4,22 @@ import { RIFLE_CONTACTS } from './rifle-contacts.js';
 import { casualtyJointDynamics } from './casualty-dynamics.js';
 
 export const CORPSE_RULES = Object.freeze({ minimumSeconds: 180, softLimit: 120, variants: 4 });
+export const MOUNTAIN_CORPSE_RULES = Object.freeze({ minimumSeconds: 30, maximumSeconds: 30,
+  softLimit: 30, hardLimit: 30, variants: 4 });
 export const CASUALTY_POSE_FRAMES = 5;
+export const CASUALTY_PLACEMENT_LIMITS = Object.freeze({ detailedCandidates: 64, fallbackOffsets: 25 });
 const Y = new Vector3(0, 1, 0);
 const smooth = (from, to, value) => {
   const t = Math.max(0, Math.min(1, (value - from) / (to - from)));
   return t * t * (3 - 2 * t);
 };
+
+export function preciseCasualtyPlacement(position, observer, inView, distance = 20) {
+  if (!position || !observer || !['x', 'y', 'z'].every(axis => Number.isFinite(position[axis]) && Number.isFinite(observer[axis])) ||
+    typeof inView !== 'boolean' || !Number.isFinite(distance) || distance <= 0)
+    throw new RangeError('Casualty presentation relevance requires finite positions, view state and distance');
+  return inView && Math.hypot(position.x - observer.x, position.y - observer.y, position.z - observer.z) <= distance;
+}
 
 export function corpseFootprint(geometry) {
   const positions = geometry.attributes.position, indices = geometry.index, cells = new Set(), size = .16;
@@ -43,25 +53,34 @@ export function placeCasualty(actor, casualty, boundsFor, blocked) {
   const shapes = new Map(variants.map(variant => {
     const bounds = boundsFor(variant, casualty.retainGun);
     if (!bounds || ![...bounds.min, ...bounds.max].every(Number.isFinite)) throw new Error('Casualty body bounds are invalid');
-    const points = bounds.footprint ? [...bounds.footprint] : [];
-    if (!bounds.footprint) for (let x = bounds.min[0]; x <= bounds.max[0] + .001; x += Math.min(.18, bounds.max[0] - x || .18)) {
-      for (let z = bounds.min[2]; z <= bounds.max[2] + .001; z += Math.min(.18, bounds.max[2] - z || .18)) points.push([x, z]);
-    }
-    return [variant, points];
+    // The baked body footprint can contain hundreds of .16m cells. Repeating all
+    // of them through eight fall phases made a single corpse placement cost tens
+    // of milliseconds. A conservative 3x7 envelope covers the same extents with
+    // a slightly enlarged query radius: it may choose a little more clearance,
+    // but cannot permit geometry outside the original bounds to cross a wall.
+    const xs = Array.from({ length: 3 }, (_, index) => bounds.min[0] + (bounds.max[0] - bounds.min[0]) * index / 2);
+    const zs = Array.from({ length: 7 }, (_, index) => bounds.min[2] + (bounds.max[2] - bounds.min[2]) * index / 6);
+    const points = xs.flatMap(x => zs.map(z => [x, z]));
+    const sampleRadius = Math.max(.13, (bounds.max[0] - bounds.min[0]) / 4,
+      (bounds.max[2] - bounds.min[2]) / 12);
+    return [variant, { points, sampleRadius }];
   }));
-  for (const offset of offsets) for (const variant of variants) for (const heading of headings) {
+  let detailedCandidates = 0;
+  detailedSearch:
+  for (const variant of variants) for (const heading of headings) for (const offset of offsets) {
+    if (detailedCandidates++ >= CASUALTY_PLACEMENT_LIMITS.detailedCandidates) break detailedSearch;
     const yaw = Math.atan2(Math.sin(heading - actor.heading), Math.cos(heading - actor.heading));
     let clear = true;
     for (let phase = 1; phase <= 8 && clear; phase++) {
       const progress = phase / 8, grow = Math.sin(progress * Math.PI / 2);
       const angle = actor.heading + yaw * progress, c = Math.cos(angle), s = Math.sin(angle);
-      const points = shapes.get(variant);
+      const { points, sampleRadius } = shapes.get(variant);
       for (let index = 0; index < points.length + 8; index++) {
           const x = index < points.length ? points[index][0] * grow : Math.cos((index - points.length) * Math.PI / 4) * .22;
           const z = index < points.length ? points[index][1] * grow : Math.sin((index - points.length) * Math.PI / 4) * .22;
           const point = { x: actor.position.x + offset.x * Math.sqrt(progress) + x * c + z * s,
             y: actor.position.y, z: actor.position.z + offset.z * Math.sqrt(progress) - x * s + z * c };
-          const hit = blocked(point, .13, 1.85 * (1 - grow) + .75 * grow);
+          const hit = blocked(point, sampleRadius, 1.85 * (1 - grow) + .75 * grow);
           if (typeof hit !== 'boolean') throw new TypeError('Casualty collision query must return a boolean');
           if (hit) { clear = false; break; }
       }
@@ -69,15 +88,15 @@ export function placeCasualty(actor, casualty, boundsFor, blocked) {
     if (clear) return Object.freeze({ ...casualty, variant, yaw, offset: Object.freeze(offset), wallLimited: false });
   }
   const variant = casualty.motion?.prone > .5 ? 2 : 3;
-  const compact = boundsFor(variant, false);
-  const points = compact.footprint ?? [[compact.min[0], compact.min[2]], [compact.max[0], compact.max[2]], [0, 0]];
+  const { points, sampleRadius } = shapes.get(variant);
   let best = null;
-  for (const offset of offsets) for (const heading of [actor.heading, cardinal, cardinal + Math.PI / 2, cardinal + Math.PI, cardinal - Math.PI / 2]) {
+  for (const offset of offsets.slice(0, CASUALTY_PLACEMENT_LIMITS.fallbackOffsets))
+    for (const heading of [actor.heading, cardinal, cardinal + Math.PI / 2, cardinal + Math.PI, cardinal - Math.PI / 2]) {
     const c = Math.cos(heading), s = Math.sin(heading);
     let contacts = 0;
     for (const [x, z] of points) {
       const hit = blocked({ x: actor.position.x + offset.x + x * c + z * s, y: actor.position.y,
-        z: actor.position.z + offset.z - x * s + z * c }, .13, .75);
+        z: actor.position.z + offset.z - x * s + z * c }, sampleRadius, .75);
       if (typeof hit !== 'boolean') throw new TypeError('Casualty collision query must return a boolean');
       contacts += Number(hit);
     }
@@ -121,15 +140,31 @@ export function createCasualtyState(actor, now, motion = null, options = {}) {
     drop: Object.freeze([...drop]) });
 }
 
-export function expiredCorpses(actors, now) {
+export function expiredCorpses(actors, now, rules = CORPSE_RULES) {
   if (!Number.isFinite(now) || now < 0) throw new RangeError('Corpse retention requires finite simulation time');
+  if (!rules || !Number.isFinite(rules.minimumSeconds) || rules.minimumSeconds < 0 ||
+    rules.maximumSeconds !== undefined && (!Number.isFinite(rules.maximumSeconds) || rules.maximumSeconds < rules.minimumSeconds) ||
+    !Number.isInteger(rules.softLimit) || rules.softLimit < 0) throw new RangeError('Corpse retention policy is invalid');
   const ordered = [...actors];
   if (ordered.some(actor => actor.health > 0 || !Number.isFinite(actor.casualty?.time) || actor.casualty.time > now)) {
     throw new Error('Corpse collection contains a living or invalid casualty');
   }
   ordered.sort((a, b) => a.casualty.time - b.casualty.time || a.id.localeCompare(b.id));
-  return ordered.filter(actor => now - actor.casualty.time >= CORPSE_RULES.minimumSeconds)
-    .slice(0, Math.max(0, ordered.length - CORPSE_RULES.softLimit));
+  if (rules.maximumSeconds !== undefined)
+    return ordered.filter(actor => now - actor.casualty.time >= rules.maximumSeconds);
+  return ordered.filter(actor => now - actor.casualty.time >= rules.minimumSeconds)
+    .slice(0, Math.max(0, ordered.length - rules.softLimit));
+}
+
+export function overflowCorpses(actors, rules, priority = () => 0) {
+  if (!rules || !Number.isInteger(rules.hardLimit) || rules.hardLimit < 0 || typeof priority !== 'function')
+    throw new RangeError('Corpse display limit requires a hard limit and priority function');
+  const count = Math.max(0, actors.length - rules.hardLimit);
+  const ranked = actors.map(actor => ({ actor, priority: priority(actor) }));
+  if (ranked.some(item => !Number.isFinite(item.priority))) throw new RangeError('Corpse cleanup priority must be finite');
+  ranked.sort((a, b) => b.priority - a.priority || a.actor.casualty.time - b.actor.casualty.time ||
+    a.actor.id.localeCompare(b.actor.id));
+  return ranked.slice(0, count).map(item => item.actor);
 }
 
 export function casualtyProgress(casualty, now) {

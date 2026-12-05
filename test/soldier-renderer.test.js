@@ -5,6 +5,24 @@ import { soldierModel } from '../src/world.js';
 import { createSoldierRenderer, syncSoldierModelPose } from '../src/soldier-renderer.js';
 import { loadDadaoSurfaces } from '../src/dadao-surface.js';
 
+test('procedural force profiles are built and compiled before the first battle frame', async () => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(72, 1, .07, 650);
+  const renderer = createSoldierRenderer(scene, camera, 32);
+  let compileCalls = 0;
+  const prepared = await renderer.prepare({ async compileAsync(compiledScene, compiledCamera) {
+    compileCalls++; assert.equal(compiledScene, scene); assert.equal(compiledCamera, camera);
+    assert.ok(scene.children.some(object => object.isInstancedMesh));
+  } }, [
+    { friendly: true, weapons: ['rifle', 'sniper', 'zb26'] },
+    { friendly: false, weapons: ['rifle', 'type11'] },
+  ]);
+  assert.equal(compileCalls, 1);
+  assert.equal(prepared.groups, 10);
+  assert.ok(prepared.batches > prepared.groups);
+  assert.ok(scene.children.filter(object => object.isInstancedMesh).every(object => !object.visible && object.count === 0));
+  for (const object of scene.children) if (object.isInstancedMesh) object.dispose();
+});
+
 test('corpse appearance derives from simulation death/seat/time without mutating health or physical position', () => {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(72, 1, .07, 650);
   camera.position.set(0, 1.67, 0);

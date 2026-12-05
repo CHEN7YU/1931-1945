@@ -9,6 +9,10 @@ export const isVehicleUnit = type => type === 'tank' || type === 'plane';
 export function infantryLoadout(team, index, type = 'infantry', formation = null) {
   if (!['friendly', 'enemy'].includes(team) || !Number.isInteger(index) || index < 0 || !TYPES[type]) throw new RangeError('Invalid infantry loadout');
   if (formation?.sihangDemolition) return { role: 'sapper', model: 'rifle', unarmed: true };
+  if (formation?.campaign === 'mountain-ambush' && team === 'friendly' && [3, 7].includes(index))
+    return { role: 'demolition', model: 'rifle' };
+  if (formation?.campaign === 'mountain-ambush' && team === 'enemy')
+    return index === 4 ? { role: 'machine-gunner', model: 'type11' } : { role: 'rifleman', model: 'rifle' };
   if (team === 'enemy' && type === 'infantry') {
     if (index === 0 || index === 1) return { role: 'grenade-discharger', model: 'rifle' };
     if (index === 8 || index === 10) return { role: 'machine-gunner', model: 'type11' };
@@ -27,7 +31,9 @@ export function infantryEquipment(team, index, type = 'infantry', formation = nu
   if (loadout.unarmed) return { ...loadout, handGrenades: 0, explosivePacks: 0,
     discharger: false, demolitionCharge: true };
   return { ...loadout, handGrenades: 1,
-    explosivePacks: team === 'enemy' && ['machine-gunner', 'grenade-discharger'].includes(loadout.role) ? 0 : 1,
+    explosivePacks: formation?.campaign === 'mountain-ambush' && team === 'friendly'
+      ? Number(loadout.role === 'demolition')
+      : team === 'enemy' && ['machine-gunner', 'grenade-discharger'].includes(loadout.role) ? 0 : 1,
     discharger: loadout.role === 'grenade-discharger' };
 }
 const lanes = [-88, -66, -44, -22, 22, 44, 66, 88, 96];
