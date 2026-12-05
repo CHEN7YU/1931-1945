@@ -147,6 +147,13 @@ test('invalid feedback is explicit and cannot poison the event stream', () => {
   assert.equal(events.snapshot.pending, 0);
   assert.deepEqual(events.snapshot.published, emptyCounts());
 });
+test('legacy metal vehicle impacts degrade to the supported generic material without stopping battle', () => {
+  const events = createCombatEvents();
+  const impact = events.publish('impact', { source: source(), position: { x: 1, y: 2, z: 3 },
+    normal: { x: 0, y: 1, z: 0 }, kind: 'metal' }, 1);
+  assert.equal(impact.kind, 'generic');
+  assert.equal(events.snapshot.pending, 1);
+});
 test('applied damage and confirmed casualties snapshot targets and reject zero damage or live victims', () => {
   const events = createCombatEvents(), victim = target();
   victim.actor = { health: 50 };

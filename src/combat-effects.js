@@ -224,6 +224,51 @@ export function createCombatEffects(scene, camera, groundHeight, isGround = () =
       };
     },
     configure,
+    async prepare(renderer) {
+      if (!renderer?.compileAsync) throw new TypeError('Combat effect preparation requires a WebGL renderer');
+
+      // Upload every cloud texture while the loading screen is still active.
+      // WebGLRenderer otherwise defers DataTexture allocation until the first
+      // truck blast, which can turn that explosion into a multi-second frame.
+      if (typeof renderer.initTexture === 'function') {
+        for (const map of [texture, blastTexture, shellTexture, fireTexture]) renderer.initTexture(map);
+      }
+
+      // Explosion clouds also introduce normal/additive and tone-mapped shader
+      // variants. Make one representative of each variant compile up front,
+      // then restore the live particle pool exactly as it was.
+      const samples = [
+        { sprite: clouds[0], map: texture, blending: THREE.NormalBlending, toneMapped: true },
+        { sprite: clouds[1], map: blastTexture, blending: THREE.NormalBlending, toneMapped: true },
+        { sprite: clouds[2], map: fireTexture, blending: THREE.AdditiveBlending, toneMapped: false },
+      ];
+      const saved = samples.map(({ sprite }) => ({ visible: sprite.visible, position: sprite.position.clone(),
+        scale: sprite.scale.clone(), map: sprite.material.map, blending: sprite.material.blending,
+        toneMapped: sprite.material.toneMapped, opacity: sprite.material.opacity }));
+      const waveVisible = waves[0].visible, fragmentCount = fragments.count;
+      try {
+        samples.forEach(({ sprite, map, blending, toneMapped }, index) => {
+          sprite.visible = true; sprite.position.set(index - 1, 1.4, -4); sprite.scale.setScalar(.5);
+          sprite.material.map = map; sprite.material.blending = blending;
+          sprite.material.toneMapped = toneMapped; sprite.material.opacity = .5;
+          sprite.material.needsUpdate = true;
+        });
+        waves[0].visible = true; waves[0].position.set(0, .1, -4);
+        fragments.count = 1; fragments.setMatrixAt(0, new THREE.Matrix4().makeTranslation(0, 1, -4));
+        fragments.instanceMatrix.needsUpdate = true;
+        await renderer.compileAsync(scene, camera);
+      } finally {
+        samples.forEach(({ sprite }, index) => {
+          const state = saved[index];
+          sprite.visible = state.visible; sprite.position.copy(state.position); sprite.scale.copy(state.scale);
+          sprite.material.map = state.map; sprite.material.blending = state.blending;
+          sprite.material.toneMapped = state.toneMapped; sprite.material.opacity = state.opacity;
+          sprite.material.needsUpdate = true;
+        });
+        waves[0].visible = waveVisible; fragments.count = fragmentCount;
+      }
+      return { textures: 4, shaderVariants: samples.length + 2 };
+    },
     muzzle(position, direction, time) {
       if (!settings.effects.muzzle || camera.position.distanceTo(position) > 35) return;
       emit(position, direction, 'muzzle', time);

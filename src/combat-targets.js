@@ -2,7 +2,7 @@ import { RIFLE } from './rifle-action.js';
 
 export const RIFLE_HIT_DAMAGE = Object.freeze({ head: 100, torso: 100, limb: 40 });
 export const ANTI_AIRCRAFT_AIRFRAME_DAMAGE = 12;
-const kinds = new Set(['person', 'exposed-crew', 'closed-armor', 'aircraft']);
+const kinds = new Set(['person', 'exposed-crew', 'closed-armor', 'soft-vehicle', 'aircraft']);
 const weapons = new Set(['rifle', 'bayonet', 'dadao', 'grenade', 'mortar', 'grenade-discharger', 'explosive-pack', 'explosion', 'cannon', 'aircraft-gun', 'aircraft-bomb', 'anti-aircraft-gun', 'collision', 'boundary', 'fall']);
 
 export function canWeaponDamageTarget(weapon, kind) {
@@ -20,6 +20,7 @@ export function damageForTarget(weapon, kind, damage, hitZone = null) {
   if (!Number.isFinite(damage) || damage < 0) throw new RangeError('Damage must be non-negative and finite');
   if (!canWeaponDamageTarget(weapon, kind)) return 0;
   if (weapon === 'anti-aircraft-gun' && kind === 'aircraft') return Math.min(damage, ANTI_AIRCRAFT_AIRFRAME_DAMAGE);
+  if (weapon === 'rifle' && kind === 'soft-vehicle') return Math.min(damage, 40);
   if (weapon !== 'rifle') return damage;
   if (!Object.hasOwn(RIFLE_HIT_DAMAGE, hitZone)) throw new RangeError('Rifle person damage requires a confirmed anatomical hit zone');
   return Math.min(damage, RIFLE_HIT_DAMAGE[hitZone]);

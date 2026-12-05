@@ -1,6 +1,6 @@
 export function createMovementObstacles(lookup, vehicles, collider) {
   let dynamic = null, merged = null;
-  const capture = () => [...vehicles.values()].filter(item => item.type === 'tank').map(collider);
+  const capture = () => [...vehicles.values()].filter(item => item.type === 'tank' || item.type === 'truck').map(collider);
   return {
     snapshot() {
       const colliders = capture(), buckets = new WeakMap();
@@ -21,7 +21,7 @@ export function createMovementObstacles(lookup, vehicles, collider) {
       const base = lookup.at(x, z);
       if (dynamic === null) {
         if (!vehicles.size) return base;
-        return [...base, ...[...vehicles.values()].filter(item => item.id !== ignoreVehicleId && item.type === 'tank').map(collider)];
+        return [...base, ...[...vehicles.values()].filter(item => item.id !== ignoreVehicleId && (item.type === 'tank' || item.type === 'truck')).map(collider)];
       }
       if (!dynamic.length) return base;
       if (ignoreVehicleId !== null) return [...base, ...dynamic.filter(item => item.id !== ignoreVehicleId)];

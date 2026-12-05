@@ -13,8 +13,8 @@
       "alt": "台儿庄东门 · 游戏战场预览",
       "width": 1280,
       "height": 720,
-      "bytes": 104776,
-      "sha256": "60a5ec99ca175c65eda88165a7e899de666877a35ab9ff242677968f284958f4",
+      "bytes": 111878,
+      "sha256": "f25da0e10edfb15230c00e97941ae5f3c0ebf44f10dce8646dfdb416a964e1ef",
       "camera": {
         "position": [
           44,
@@ -35,8 +35,8 @@
       "alt": "中华门防线 · 游戏战场预览",
       "width": 1280,
       "height": 720,
-      "bytes": 86652,
-      "sha256": "83be61682191025d9ba76f6c488aaf9019546b86e78385350cd0233032a20e63",
+      "bytes": 91918,
+      "sha256": "c9b5ff470ef11cb00024e5b5000dadd51fa19e96e1ea099dbde91decccf6e836",
       "camera": {
         "position": [
           -35,
@@ -47,6 +47,28 @@
           0,
           7.5,
           17
+        ],
+        "fov": 65
+      }
+    },
+    {
+      "campaign": "mountain-ambush",
+      "file": "mountain-ambush.webp",
+      "alt": "山道伏击阵地 · 游戏战场预览",
+      "width": 1280,
+      "height": 720,
+      "bytes": 47624,
+      "sha256": "441c1936156cbbde850862b993e5b4d356ed83d1c02dbcc43e717ca3bd33eed2",
+      "camera": {
+        "position": [
+          42,
+          3.6,
+          20
+        ],
+        "target": [
+          68,
+          1.3,
+          6
         ],
         "fov": 65
       }

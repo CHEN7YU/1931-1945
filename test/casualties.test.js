@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BufferGeometry, Float32BufferAttribute, Vector3 } from 'three';
-import { CORPSE_RULES, createCasualtyState, corpseFootprint, corpseFootprintWork, expiredCorpses, casualtyProgress, casualtyRotation, placeCasualty, sampleCasualtyMotion, casualtyResponse } from '../src/casualties.js';
+import { CORPSE_RULES, MOUNTAIN_CORPSE_RULES, createCasualtyState, corpseFootprint, corpseFootprintWork, expiredCorpses, overflowCorpses, casualtyProgress, casualtyRotation, placeCasualty, preciseCasualtyPlacement, sampleCasualtyMotion, casualtyResponse } from '../src/casualties.js';
 import { runStartupWork } from '../src/startup-work.js';
 import { circleBlocked } from '../src/core.js';
 import { legacyPlaceCasualty } from '../scripts/fixtures/casualty-placement-legacy.js';
@@ -74,6 +74,19 @@ test('bodies and their guns remain for at least 180 simulation seconds, then onl
   assert.deepEqual(expiredCorpses(bodies, 182), expiredCorpses(bodies, 182), 'pause and repeated reads do not age corpses');
 });
 
+test('mountain ambush caps visible bodies at thirty and retires each body at thirty seconds', () => {
+  const bodies = Array.from({ length: 45 }, (_, index) => corpse(index, index < 35 ? 0 : 20));
+  assert.deepEqual(expiredCorpses(bodies, 29.99, MOUNTAIN_CORPSE_RULES), []);
+  const overflow = overflowCorpses(bodies, MOUNTAIN_CORPSE_RULES, actor => Number(actor.id.split('-')[1]));
+  assert.equal(overflow.length, 15);
+  assert.equal(overflow[0].id, 'soldier-44');
+  const expired = expiredCorpses(bodies, 30, MOUNTAIN_CORPSE_RULES);
+  assert.equal(expired.length, 35);
+  assert.ok(expired.every(actor => actor.casualty.time === 0));
+  assert.deepEqual(expired, expiredCorpses([...bodies].reverse(), 30, MOUNTAIN_CORPSE_RULES));
+  assert.equal(expiredCorpses(bodies.slice(15), 100, MOUNTAIN_CORPSE_RULES).length, 30);
+});
+
 test('casualties reject living actors, invalid variants and future simulation timestamps', () => {
   const actor = corpse(1);
   assert.throws(() => createCasualtyState({ ...actor, health: 1 }, 0), /dead soldier/);
@@ -81,6 +94,14 @@ test('casualties reject living actors, invalid variants and future simulation ti
   assert.throws(() => expiredCorpses([corpse(2, 10)], 9), /invalid casualty/);
   assert.throws(() => expiredCorpses([{ ...actor, casualty: null }], 10), /invalid casualty/);
   assert.throws(() => expiredCorpses([], NaN), /simulation time/);
+});
+
+test('only visible casualties inside twenty metres spend work on precise wall-aware placement', () => {
+  const observer = new Vector3(0, 1.7, 0);
+  assert.equal(preciseCasualtyPlacement(new Vector3(0, 0, 19), observer, true), true);
+  assert.equal(preciseCasualtyPlacement(new Vector3(0, 0, 21), observer, true), false);
+  assert.equal(preciseCasualtyPlacement(new Vector3(0, 0, 5), observer, false), false);
+  assert.throws(() => preciseCasualtyPlacement(new Vector3(NaN, 0, 0), observer, true), RangeError);
 });
 
 test('falling body envelopes select a clear direction and bounded floor slide beside walls, corners and narrow passages', () => {

@@ -5,22 +5,30 @@ import { campaignLayout } from '../src/campaign-layout.js';
 import { capturedSpawnPoints, supportsSquad, deploymentBlockReason, SQUADS, recommendedSpawn } from '../src/spawns.js';
 import { createMortar, MORTAR, mortarTarget, stowMortar, adjustMortarRange, mortarObjectiveRanges } from '../src/mortar.js';
 
-test('the launcher exposes independent Taierzhuang, Sihang and Nanjing campaigns while retaining hidden and locked layouts', () => {
-  assert.equal(CAMPAIGNS.length, 5);
+test('the launcher exposes independent Taierzhuang, Sihang and Nanjing campaigns while retaining hidden test and locked layouts', () => {
+  assert.equal(CAMPAIGNS.length, 6);
   assert.deepEqual(Object.keys(SQUADS), ['infantry', 'tank', 'plane']);
   assert.deepEqual(SELECTABLE_CAMPAIGNS.filter(campaign => !campaign.locked).map(campaign => campaign.id), ['taierzhuang-fort', 'sihang', 'nanjing']);
   assert.equal(DEFAULT_CAMPAIGN.id, 'taierzhuang-fort');
   assert.equal(campaignById('taierzhuang-streets').hidden, true);
+  assert.equal(campaignById('mountain-ambush').hidden, true);
+  assert.equal(campaignById('mountain-ambush').name, '山道伏击');
+  assert.match(campaignById('mountain-ambush').preview.src, /mountain-ambush\.webp/);
+  assert.match(campaignById('mountain-ambush').preview.alt, /山道伏击阵地/);
+  assert.match(campaignById('mountain-ambush').history, /游戏化虚构/);
+  assert.equal(campaignById('mountain-ambush').deviceSupport, 'keyboard-mouse');
+  assert.match(campaignById('mountain-ambush').deviceNotice, /电脑键鼠.*手机和平板触屏暂不提供正式支持/);
   assert.equal(SELECTABLE_CAMPAIGNS.some(campaign => campaign.id === 'taierzhuang-streets'), false);
   assert.equal(SELECTABLE_CAMPAIGNS.some(campaign => campaign.id === 'shanghai'), false,
     'the homepage uses Four Banks Warehouse instead of the duplicate locked Shanghai entry');
+  assert.equal(SELECTABLE_CAMPAIGNS.some(campaign => campaign.id === 'mountain-ambush'), false);
   const layouts = CAMPAIGNS.filter(campaign => !campaign.locked).map(campaign => campaignLayout(campaign.id));
   assert.equal(layouts[0].town, undefined);
   const fortress = campaignLayout('taierzhuang-fort');
   assert.ok(fortress.town.pieces.length > 100 && fortress.town.obstacles.length > 100);
   assert.equal(campaignLayout('nanjing').campaign, 'nanjing');
   assert.deepEqual(campaignLayout('nanjing').objectives.map(point => point.id), ['gate', 'dock']);
-  assert.equal(new Set(layouts.map(layout => JSON.stringify(layout.objectives))).size, 4);
+  assert.equal(new Set(layouts.map(layout => JSON.stringify(layout.objectives))).size, 5);
   for (const id of ['shanghai']) {
     assert.equal(campaignById(id).locked, true);
     assert.throws(() => campaignLayout(id), /awaiting the user design brief/);

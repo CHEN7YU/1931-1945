@@ -1,7 +1,7 @@
 import { rifleMix } from './rifle-audio.js';
 
 export const VEHICLE_AUDIO_LIMITS = Object.freeze({ voices: 3, fadeVoices: 3, tankRange: 130, planeRange: 220 });
-export const VEHICLE_ENGINE_FILES = Object.freeze({ tank: 'tank-engine.wav', plane: 'plane-engine.wav' });
+export const VEHICLE_ENGINE_FILES = Object.freeze({ tank: 'tank-engine.wav', truck: 'tank-engine.wav', plane: 'plane-engine.wav' });
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 export function vehicleEngineMix(vehicle, listener, previous, time) {
@@ -11,30 +11,31 @@ export function vehicleEngineMix(vehicle, listener, previous, time) {
     vehicle.groundMotion && !['x', 'z', 'turn'].every(axis => Number.isFinite(vehicle.groundMotion[axis])))
     throw new RangeError('Vehicle engine load must come from finite physical motion');
   const owned = vehicle.id === listener.vehicleId, spatial = rifleMix(vehicle.position, listener, owned);
-  const range = vehicle.type === 'tank' ? VEHICLE_AUDIO_LIMITS.tankRange : VEHICLE_AUDIO_LIMITS.planeRange;
+  const ground = vehicle.type === 'tank' || vehicle.type === 'truck';
+  const range = ground ? VEHICLE_AUDIO_LIMITS.tankRange : VEHICLE_AUDIO_LIMITS.planeRange;
   const elapsed = previous ? time - previous.time : 0;
   const measured = elapsed > 0 ? Math.hypot(vehicle.position.x - previous.position.x,
     vehicle.position.y - previous.position.y, vehicle.position.z - previous.position.z) / elapsed : previous?.speed ?? 0;
-  const speed = vehicle.type === 'tank' && vehicle.groundMotion
+  const speed = ground && vehicle.groundMotion
     ? Math.hypot(vehicle.groundMotion.x, vehicle.groundMotion.z)
     : elapsed > 0 ? measured : Math.max(0, vehicle.speed ?? measured);
   const tankSpeed = vehicle.groundMotion ? speed : measured;
-  const load = vehicle.type === 'tank'
+  const load = ground
     ? clamp(tankSpeed / 4.8 + Math.abs(vehicle.groundMotion?.turn ?? 0) * .3, 0, 1)
     : clamp(vehicle.throttle ?? .65, 0, 1);
   const radial = !owned && elapsed > 0 && elapsed < .5 && previous.listenerId === listener.soldierId &&
     previous.listenerVehicleId === listener.vehicleId
     ? clamp((previous.distance - spatial.distance) / elapsed, -60, 60) : 0;
   const doppler = clamp(343 / (343 - radial), .88, 1.15);
-  const pitch = vehicle.type === 'tank' ? .74 + load * .48 : .78 + load * .25 + Math.min(speed, 82) * .002;
+  const pitch = ground ? .74 + load * .48 : .78 + load * .25 + Math.min(speed, 82) * .002;
   const fade = owned ? 1 : clamp((range - spatial.distance) / (range * .25), 0, 1);
   return {
     audible: vehicle.health > 0 && vehicle.engineOn !== false && (owned || spatial.distance < range),
-    owned, distance: spatial.distance, speed: vehicle.type === 'tank' ? tankSpeed : speed,
+    owned, distance: spatial.distance, speed: ground ? tankSpeed : speed,
     rate: clamp(pitch * doppler, .65, 1.4),
-    gain: spatial.gain * fade * (owned ? vehicle.type === 'tank' ? .12 : .13 : vehicle.type === 'tank' ? .42 : .5),
+    gain: spatial.gain * fade * (owned ? ground ? .12 : .13 : ground ? .42 : .5),
     pan: owned ? 0 : spatial.pan,
-    cutoff: owned ? vehicle.type === 'tank' ? 1000 : 2100 : vehicle.type === 'tank'
+    cutoff: owned ? ground ? 1000 : 2100 : ground
       ? Math.max(450, 2300 / (1 + spatial.distance / 40)) : Math.max(700, 5000 / (1 + spatial.distance / 65)),
   };
 }

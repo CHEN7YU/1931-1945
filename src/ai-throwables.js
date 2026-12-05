@@ -22,7 +22,8 @@ export function antiTankApproach(actor, targets, blocked) {
   for (const target of targets.filter(target => target.kind === 'armor')
     .sort((a, b) => distance(actor.position, a.position) - distance(actor.position, b.position))) {
     const range = distance(actor.position, target.position);
-    if (range <= 13 || range > 30 || Math.abs(actor.position.y - target.position.y) > 1) continue;
+    if (range <= 13 || range > (target.approachRange ?? 30) ||
+      Math.abs(actor.position.y - target.position.y) > (target.heightTolerance ?? 1)) continue;
     const angle = Math.atan2(actor.position.z - target.position.z, actor.position.x - target.position.x);
     for (const offset of [0, .55, -.55]) {
       const goal = { x: target.position.x + Math.cos(angle + offset) * 12,

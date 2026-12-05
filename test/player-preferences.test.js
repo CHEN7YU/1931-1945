@@ -2,6 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PREFERENCES_KEY, createPlayerPreferences, defaultPreferences, lookSensitivity, validatePreferences } from '../src/player-preferences.js';
 
+test('new browsers start in the fluid profile while high quality remains an explicit choice', () => {
+  const defaults = defaultPreferences();
+  assert.equal(defaults.quality.preset, 'low');
+  assert.equal(defaults.quality.effects.grain, false);
+  assert.equal(validatePreferences({ ...defaults, quality: { ...defaults.quality, preset: 'high' } }).quality.preset, 'high');
+});
+
 function fixture(saved = null) {
   let value = saved;
   const writes = [], warnings = [];

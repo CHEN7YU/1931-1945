@@ -17,6 +17,7 @@ import { SHOP_ART_STYLES, shopAwningGeometry, shopAwningFrame, shopNoticeGeometr
   shopContactMaterial, shopContactPatches } from './shop-art.js';
 import { makeNanjingBattlefield } from './nanjing-battlefield.js';
 import { makeSihangBattlefield } from './sihang-battlefield.js';
+import { makeMountainAmbushBattlefield } from './mountain-ambush-battlefield.js';
 import { createRoofGeometry } from './roof-geometry.js';
 import { createBuildingFire } from './building-fire.js';
 export { createRoofGeometry } from './roof-geometry.js';
@@ -37,6 +38,7 @@ export function makeWorld(scene, surface, options = {}) {
   if (options.campaign === 'nanjing') return makeNanjingBattlefield(scene, surface);
   setMapBounds();
   if (options.campaign === 'sihang') return makeSihangBattlefield(scene, surface);
+  if (options.campaign === 'mountain-ambush') return makeMountainAmbushBattlefield(scene, surface);
   const solids = [], obstacles = [], smoke = [], flags = [], staticMeshes = [];
   const town = options.town ?? makeTownLayout();
   const BRIDGE = options.bridge ?? DEFAULT_BRIDGE;

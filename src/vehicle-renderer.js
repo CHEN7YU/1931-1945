@@ -4,11 +4,13 @@ import { CHI_HA } from './chi-ha.js';
 import { InstancedMesh, InstancedBufferAttribute, Matrix4, Vector3 } from 'three';
 import { animateVickersTracks } from './vehicle-model.js';
 import { yieldStartupTask } from './startup-work.js';
+import { transportTruckModel } from './transport-truck-model.js';
 
 export function createVehicleRenderer(scene) {
   const views = new Map(), wreckMaterials = new Map(), wreckBatches = new Map();
   const reserves = [];
-  const createModel = record => record.variant === CHI_HA.id ? chiHaModel()
+  const createModel = record => record.type === 'truck' ? transportTruckModel()
+    : record.variant === CHI_HA.id ? chiHaModel()
     : record.type === 'tank' ? tankModel() : planeModel(record.team);
   const scratch = new Matrix4();
   const batchWreck = view => {
@@ -47,9 +49,20 @@ export function createVehicleRenderer(scene) {
     view.model.visible = false;
   };
   const charModel = view => {
+    const privateMaterials = view.type === 'truck' ? new Set() : null;
     view.model.traverse(object => {
       if (!object.isMesh) return;
       const char = source => {
+        if (privateMaterials) {
+          if (!privateMaterials.has(source)) {
+            source.color?.setHex(0x25231f);
+            source.emissive?.setHex(0x000000);
+            if ('roughness' in source) source.roughness = 1;
+            if ('metalness' in source) source.metalness = .05;
+            privateMaterials.add(source);
+          }
+          return source;
+        }
         if (!wreckMaterials.has(source)) {
           const material = source.clone();
           material.color?.setHex(0x25231f);
@@ -121,7 +134,7 @@ export function createVehicleRenderer(scene) {
         views.delete(id);
       }
       for (const vehicle of records) {
-        if (!['tank', 'plane'].includes(vehicle.type) || !vehicle.position ||
+        if (!['tank', 'plane', 'truck'].includes(vehicle.type) || !vehicle.position ||
           !Number.isFinite(vehicle.position.x) || !Number.isFinite(vehicle.position.y) || !Number.isFinite(vehicle.position.z) ||
           !Number.isFinite(vehicle.heading) || !Number.isFinite(vehicle.pitch) || !Number.isFinite(vehicle.roll) ||
           !Number.isFinite(vehicle.turretYaw) || !Number.isFinite(vehicle.turretPitch)) throw new Error('Vehicle projection requires an owned finite pose');
@@ -138,9 +151,16 @@ export function createVehicleRenderer(scene) {
           const reserveIndex = reserves.findIndex(record => record.type === vehicle.type &&
             record.team === vehicle.team && record.variant === vehicle.variant);
           const model = reserveIndex < 0 ? createModel(vehicle) : reserves.splice(reserveIndex, 1)[0].model;
-          model.traverse(object => { if (object.isMesh) object.userData.vehicleId = vehicle.id; });
+          model.traverse(object => {
+            if (!object.isMesh) return;
+            object.userData.vehicleId = vehicle.id;
+            if (vehicle.type === 'truck') object.userData.vehiclePart = /wheel|mudguard/i.test(object.name) ? 'runningGear'
+              : /bonnet|radiator|grille|headlight|front-bumper/i.test(object.name) ? 'engine'
+                : /cab|windscreen|door/i.test(object.name) ? 'cab' : 'body';
+          });
           views.set(vehicle.id, { model, type: vehicle.type, variant: vehicle.variant, team: vehicle.team,
-            initialHeading: vehicle.heading });
+            initialHeading: vehicle.heading, lastHeading: vehicle.heading,
+            lastTrackDistance: vehicle.trackDistance, steering: 0 });
           scene.add(model);
         }
         const view = views.get(vehicle.id);
@@ -157,16 +177,34 @@ export function createVehicleRenderer(scene) {
           view.model.userData.gun.rotation.x = vehicle.turretPitch;
           if (vehicle.variant === null)
             animateVickersTracks(view.model, vehicle.trackDistance, vehicle.heading - view.initialHeading);
-        } else if (vehicle.health > 0) view.model.userData.propeller.rotation.z = time * 95;
+        } else if (vehicle.type === 'truck') {
+          if (!Number.isFinite(vehicle.trackDistance) || typeof view.model.userData.updateTruckWheels !== 'function')
+            throw new Error('Truck projection requires finite travel and owned wheel presentation');
+          if (!Number.isFinite(vehicle.maxHealth) || vehicle.maxHealth <= 0 ||
+            typeof view.model.userData.updateTruckDamage !== 'function')
+            throw new Error('Truck projection requires finite health and owned damage presentation');
+          const travel = vehicle.trackDistance - view.lastTrackDistance;
+          const turn = Math.atan2(Math.sin(vehicle.heading - view.lastHeading), Math.cos(vehicle.heading - view.lastHeading));
+          const requestedSteering = Math.abs(travel) > .0001 ? Math.max(-.48, Math.min(.48, turn / Math.abs(travel) * 2.4)) : view.steering;
+          view.steering += (requestedSteering - view.steering) * .35;
+          view.model.userData.updateTruckWheels(vehicle.trackDistance, view.steering);
+          view.model.userData.updateTruckDamage(vehicle.health / vehicle.maxHealth, time);
+          view.lastTrackDistance = vehicle.trackDistance; view.lastHeading = vehicle.heading;
+        } else if (vehicle.type === 'plane' && vehicle.health > 0) view.model.userData.propeller.rotation.z = time * 95;
         if (vehicle.variant === CHI_HA.id && !view.charred) {
           if (!vehicle.machineGuns?.every(gun => Number.isFinite(gun.yaw) && Number.isFinite(gun.pitch))) {
             throw new Error('Vehicle projection requires finite owned machine-gun poses');
           }
           animateChiHa(view.model, vehicle.trackDistance, vehicle.turretPitch, vehicle.health <= 0, vehicle.machineGuns);
         }
-        if (!view.charred && vehicle.health <= 0 && (vehicle.type === 'tank' || vehicle.fall?.grounded)) charModel(view);
+        if (!view.charred && vehicle.health <= 0 && (vehicle.type === 'tank' || vehicle.type === 'truck' || vehicle.fall?.grounded)) charModel(view);
         view.model.updateMatrixWorld(true);
-        if (view.charred) batchWreck(view);
+        // Convoy trucks are already a small, fixed population. Turning their many
+        // unique parts into new instanced wreck batches at the moment of impact
+        // creates dozens of first-use WebGL programs and causes a multi-second
+        // hitch. Keep the existing detailed truck model in place after charring;
+        // tanks and grounded aircraft still use the shared long-lived batching.
+        if (view.charred && view.type !== 'truck') batchWreck(view);
       }
     },
     model(id) {

@@ -65,7 +65,7 @@ export function createCombatEvents() {
           payload.fieldGunBase = point(data.fieldGunBase);
         }
       } else if (type === 'impact') {
-        const kind = data.kind ?? null;
+        const kind = data.kind === 'metal' ? 'generic' : data.kind ?? null;
         if (![null, 'stone', 'soil', 'wood', 'generic'].includes(kind)) throw new RangeError('Invalid impact material');
         const flesh = data.flesh ?? false;
         if (typeof flesh !== 'boolean' || flesh && (kind || !data.direction)) throw new RangeError('Invalid flesh impact');

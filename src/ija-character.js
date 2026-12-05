@@ -22,6 +22,7 @@ import { nativeSupportWeaponPresentation, nativeEngineerPresentation } from './n
 import { engineerAssemblyTools } from './engineer.js';
 import { createSupportWeaponPose } from './support-weapon-pose.js';
 import { recoverCharacterPose } from './character-pose-recovery.js';
+import { createRifleState } from './rifle-action.js';
 
 export async function loadIjaCharacter(walkHeightAt = walkHeight, { textureBudget = null, onPoseRecovery = null } = {}) {
   const base = '/assets/game/ija-1938/';
@@ -113,6 +114,12 @@ export async function loadIjaCharacter(walkHeightAt = walkHeight, { textureBudge
       { mesh: satchel, enabled: sihangShieldInstalling, includeBank: sihangShieldInstalling },
       officer.attachment],
       createFarView: () => createView('far'),
+      prepareVariants({ weaponModel = 'rifle', officer: officerEnabled = false } = {}) {
+        officer.restore();
+        officer.apply({ team: 'enemy', index: officerEnabled ? 0 : 1, formation: { memberCount: 1 } });
+        syncWorldWeapon(gun, createRifleState(weaponModel));
+        root.visible = true;
+      },
       bind(id) {
         supportPose.reset();
         officer.restore();

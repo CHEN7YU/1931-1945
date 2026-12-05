@@ -4,6 +4,19 @@ export const QUALITY_PRESETS = Object.freeze({
 });
 export const QUALITY_EFFECTS = Object.freeze(['shadows', 'fog', 'smoke', 'grain', 'overcast', 'muzzle', 'muzzleLight', 'hitParticles', 'damageVignette']);
 
+// The historical renderer owns one near-detail pool per force. Mountain ambush
+// has 186 logical soldiers. Its fluid default keeps two near-detail slots per
+// force (four total, below the six-skeleton hard ceiling); automatic pressure
+// reduces that to one per force. The pool may never expand during combat.
+export function historicalForceDetailLimit(automaticLevel, mountainAmbush = false) {
+  if (!Number.isInteger(automaticLevel) || automaticLevel < 0 || automaticLevel > 3 || typeof mountainAmbush !== 'boolean')
+    throw new RangeError('Invalid historical detail budget context');
+  if (mountainAmbush) return automaticLevel >= 2 ? 1 : 2;
+  if (automaticLevel === 3) return 1;
+  if (automaticLevel === 2) return 2;
+  return undefined;
+}
+
 export function qualityProfile(preset, deviceRatio, maxTextureSize) {
   if (!Object.hasOwn(QUALITY_PRESETS, preset)) throw new RangeError(`Unknown quality preset: ${preset}`);
   if (!Number.isFinite(deviceRatio) || deviceRatio <= 0 || !Number.isFinite(maxTextureSize) || maxTextureSize <= 0) throw new RangeError('Invalid renderer capabilities');
@@ -111,11 +124,11 @@ export function createQualitySettings({ renderer, scene, sun, smoke, grain, devi
       renderer.setSize(width, height);
     },
     get snapshot() {
-      const { preset, effects } = effective();
+      const { preset, effects, profile } = effective();
       return { preset, effects, automaticLevel: state.automaticLevel, lowMemory,
         requested: { preset: state.preset, effects: { ...state.effects } }, pixelRatio: renderer.getPixelRatio(),
         canvasWidth: renderer.domElement.width, canvasHeight: renderer.domElement.height,
-        requestedShadowSize: QUALITY_PRESETS[preset].shadowSize, shadowSize: sun.shadow.mapSize.x,
+        requestedShadowSize: profile.shadowSize, shadowSize: sun.shadow.mapSize.x,
         shadowMapWidth: sun.shadow.map?.width || 0, shadowsEnabled: renderer.shadowMap.enabled,
         shadowUpdateInterval: state.automaticLevel >= 3 ? 4 : 1,
         fogEnabled: Boolean(scene.fog), visibleSmoke: smoke.filter(puff => puff.visible).length,

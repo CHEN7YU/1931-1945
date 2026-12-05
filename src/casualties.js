@@ -5,6 +5,8 @@ import { casualtyJointDynamics } from './casualty-dynamics.js';
 import { finishStartupWork } from './startup-work.js';
 
 export const CORPSE_RULES = Object.freeze({ minimumSeconds: 180, softLimit: 120, variants: 4 });
+export const MOUNTAIN_CORPSE_RULES = Object.freeze({ minimumSeconds: 30, maximumSeconds: 30,
+  softLimit: 30, hardLimit: 30, variants: 4 });
 export const CASUALTY_POSE_FRAMES = 5;
 const Y = new Vector3(0, 1, 0);
 const PLACEMENT_OFFSETS = Object.freeze([{ x: 0, z: 0 }, ...[.15, .3, .5, .75, 1, 1.5, 2].flatMap(radius =>
@@ -22,6 +24,13 @@ const smooth = (from, to, value) => {
   const t = Math.max(0, Math.min(1, (value - from) / (to - from)));
   return t * t * (3 - 2 * t);
 };
+
+export function preciseCasualtyPlacement(position, observer, inView, distance = 20) {
+  if (!position || !observer || !['x', 'y', 'z'].every(axis => Number.isFinite(position[axis]) && Number.isFinite(observer[axis])) ||
+    typeof inView !== 'boolean' || !Number.isFinite(distance) || distance <= 0)
+    throw new RangeError('Casualty presentation relevance requires finite positions, view state and distance');
+  return inView && Math.hypot(position.x - observer.x, position.y - observer.y, position.z - observer.z) <= distance;
+}
 
 export function corpseFootprint(geometry) {
   return finishStartupWork(corpseFootprintWork(geometry));
@@ -178,15 +187,31 @@ export function createCasualtyState(actor, now, motion = null, options = {}) {
     drop: Object.freeze([...drop]) });
 }
 
-export function expiredCorpses(actors, now) {
+export function expiredCorpses(actors, now, rules = CORPSE_RULES) {
   if (!Number.isFinite(now) || now < 0) throw new RangeError('Corpse retention requires finite simulation time');
+  if (!rules || !Number.isFinite(rules.minimumSeconds) || rules.minimumSeconds < 0 ||
+    rules.maximumSeconds !== undefined && (!Number.isFinite(rules.maximumSeconds) || rules.maximumSeconds < rules.minimumSeconds) ||
+    !Number.isInteger(rules.softLimit) || rules.softLimit < 0) throw new RangeError('Corpse retention policy is invalid');
   const ordered = [...actors];
   if (ordered.some(actor => actor.health > 0 || !Number.isFinite(actor.casualty?.time) || actor.casualty.time > now)) {
     throw new Error('Corpse collection contains a living or invalid casualty');
   }
   ordered.sort((a, b) => a.casualty.time - b.casualty.time || a.id.localeCompare(b.id));
-  return ordered.filter(actor => now - actor.casualty.time >= CORPSE_RULES.minimumSeconds)
-    .slice(0, Math.max(0, ordered.length - CORPSE_RULES.softLimit));
+  if (rules.maximumSeconds !== undefined)
+    return ordered.filter(actor => now - actor.casualty.time >= rules.maximumSeconds);
+  return ordered.filter(actor => now - actor.casualty.time >= rules.minimumSeconds)
+    .slice(0, Math.max(0, ordered.length - rules.softLimit));
+}
+
+export function overflowCorpses(actors, rules, priority = () => 0) {
+  if (!rules || !Number.isInteger(rules.hardLimit) || rules.hardLimit < 0 || typeof priority !== 'function')
+    throw new RangeError('Corpse display limit requires a hard limit and priority function');
+  const count = Math.max(0, actors.length - rules.hardLimit);
+  const ranked = actors.map(actor => ({ actor, priority: priority(actor) }));
+  if (ranked.some(item => !Number.isFinite(item.priority))) throw new RangeError('Corpse cleanup priority must be finite');
+  ranked.sort((a, b) => b.priority - a.priority || a.actor.casualty.time - b.actor.casualty.time ||
+    a.actor.id.localeCompare(b.actor.id));
+  return ranked.slice(0, count).map(item => item.actor);
 }
 
 export function casualtyProgress(casualty, now) {

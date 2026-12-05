@@ -10,7 +10,7 @@ const motionValues = [0, .35, 1];
 export function defaultPreferences() {
   return { mouseSensitivity: 1, aimSensitivity: 1, motionStrength: 1, blastBlur: true, tankCrushing: true, resourceMode: 'auto',
     startupQualityLevel: 0, startupQualityPolicy: 2, audio: defaultAudioSettings(),
-    quality: { preset: 'low', effects: Object.fromEntries(QUALITY_EFFECTS.map(effect => [effect, true])) } };
+    quality: { preset: 'low', effects: Object.fromEntries(QUALITY_EFFECTS.map(effect => [effect, effect !== 'grain'])) } };
 }
 
 export function validatePreferences(value) {

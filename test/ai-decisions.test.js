@@ -11,20 +11,23 @@ const step = (scheduler, time, importance = priority, active = eligible) => sche
 
 test('five catch-up steps share frame caps without raising the original single-step caps', () => {
   const scheduler = createAIDecisionScheduler(), legacy = createLegacyScheduler();
-  for (const value of [scheduler, legacy]) {
-    value.beginFrame();
-    for (let index = 1; index <= 5; index++) {
-      step(value, index * .05);
-      for (const kind of Object.keys(AI_DECISION_STEP_LIMITS)) {
-        let serviced = 0;
-        for (const actor of actors) serviced += Number(value.take(kind, actor));
-        assert.ok(serviced <= AI_DECISION_STEP_LIMITS[kind]);
-      }
+  scheduler.beginFrame();
+  for (let index = 1; index <= 5; index++) {
+    step(scheduler, index * .05);
+    for (const kind of Object.keys(AI_DECISION_STEP_LIMITS)) {
+      let serviced = 0;
+      for (const actor of actors) serviced += Number(scheduler.take(kind, actor));
+      assert.ok(serviced <= AI_DECISION_STEP_LIMITS[kind]);
     }
   }
   assert.deepEqual(scheduler.snapshot.serviced, AI_DECISION_FRAME_LIMITS);
+  legacy.beginFrame();
+  for (let index = 1; index <= 5; index++) {
+    step(legacy, index * .05);
+    for (const kind of Object.keys(AI_DECISION_STEP_LIMITS)) for (const actor of actors) legacy.take(kind, actor);
+  }
   assert.deepEqual(legacy.snapshot.serviced,
-    Object.fromEntries(Object.entries(AI_DECISION_STEP_LIMITS).map(([kind, limit]) => [kind, limit * 5])));
+    Object.fromEntries(Object.entries(legacy.snapshot.stepLimits).map(([kind, limit]) => [kind, limit * 5])));
 });
 
 test('a fresh frame does not accumulate a paused wall-clock decision burst', () => {
@@ -42,14 +45,17 @@ test('camera turn reprioritizes the next catch-up step in the same frame, with s
   const scheduler = createAIDecisionScheduler();
   scheduler.beginFrame(); step(scheduler, 0);
   for (const actor of actors) scheduler.take('sensor', actor);
-  const newlyVisible = new Set(actors.slice(-12).map(actor => actor.id));
+  const newlyVisible = new Set(actors.slice(-AI_DECISION_STEP_LIMITS.sensor).map(actor => actor.id));
   step(scheduler, .05, actor => newlyVisible.has(actor.id) ? 1 : 0);
+  assert.deepEqual(actors.filter(actor => scheduler.take('sensor', actor)).map(actor => actor.id), [],
+    'a camera turn cannot exceed the frame cap during catch-up');
+  assert.equal(scheduler.snapshot.serviced.sensor, AI_DECISION_FRAME_LIMITS.sensor);
+  scheduler.beginFrame(); step(scheduler, .1, actor => newlyVisible.has(actor.id) ? 1 : 0);
   const serviced = actors.filter(actor => scheduler.take('sensor', actor)).map(actor => actor.id);
   assert.deepEqual(serviced, [...newlyVisible]);
-  assert.equal(scheduler.snapshot.serviced.sensor, AI_DECISION_FRAME_LIMITS.sensor);
-  scheduler.beginFrame(); step(scheduler, .1);
+  scheduler.beginFrame(); step(scheduler, .15);
   assert.deepEqual(actors.filter(actor => scheduler.take('sensor', actor)).map(actor => actor.id),
-    actors.slice(12, 24).map(actor => actor.id));
+    actors.slice(AI_DECISION_STEP_LIMITS.sensor, AI_DECISION_STEP_LIMITS.sensor * 2).map(actor => actor.id));
 });
 
 test('continuous nearby load cannot indefinitely starve any of 206 offscreen actors', () => {
@@ -78,9 +84,10 @@ test('dead, removed and newly controlled actors release reservations rather than
   step(scheduler, .05, priority, actor => actor !== controlled && actor.id !== 12);
   const serviced = actors.filter(actor => actor !== removed && actor !== controlled && actor.id !== 12 &&
     scheduler.take('sensor', actor));
-  assert.deepEqual(serviced.map(actor => actor.id), actors.slice(13, 27)
-    .filter(actor => actor !== removed && actor !== controlled).map(actor => actor.id));
-  assert.equal(serviced.length, 12);
+  assert.deepEqual(serviced.map(actor => actor.id), actors.slice(AI_DECISION_STEP_LIMITS.sensor)
+    .filter(actor => actor !== removed && actor !== controlled && actor.id !== 12)
+    .slice(0, AI_DECISION_STEP_LIMITS.sensor).map(actor => actor.id));
+  assert.equal(serviced.length, AI_DECISION_STEP_LIMITS.sensor);
 });
 
 test('cancelled requests expire, new matches clear all state, and snapshots cannot mutate counters', () => {

@@ -43,7 +43,7 @@ export function grenadeCanDamage(source, target, kind = 'grenade') {
 
 export function throwableVehicleDamage(kind, source, vehicle, position, clear) {
   const profile = throwableProfile(kind);
-  if (!['tank', 'plane'].includes(vehicle?.type) || !Number.isFinite(vehicle.health) ||
+  if (!['tank', 'plane', 'truck'].includes(vehicle?.type) || !Number.isFinite(vehicle.health) ||
     typeof clear !== 'function') throw new RangeError('Throwable vehicle damage requires an actual vehicle, blast position and visibility query');
   point(vehicle.position); point(position);
   if (kind === 'grenade' || vehicle.health <= 0 || vehicle.team === source.team) return 0;

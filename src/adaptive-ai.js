@@ -53,7 +53,10 @@ export function createAdaptiveAI() {
       const distance = Math.hypot(position.x - observer.x, position.y - observer.y, position.z - observer.z);
       if (idle && (level >= 1 || emergencyLevel >= 2) && !threatensPlayer && distance > ADAPTIVE_AI_RULES.nearDistance)
         return Math.max(INTERVALS[level][kind], INTERVALS[1][kind]);
-      if (level === 0 || inView || threatensPlayer || distance <= ADAPTIVE_AI_RULES.nearDistance) return 0;
+      if (level === 0 || threatensPlayer || distance <= ADAPTIVE_AI_RULES.nearDistance) return 0;
+      // Visibility alone does not make a soldier tactically urgent. Beyond the
+      // 20m immediate fight, use the same reduced reconsideration cadence on and
+      // off screen; existing aim, fire and movement still advance every step.
       return INTERVALS[level][kind];
     },
     reset() {

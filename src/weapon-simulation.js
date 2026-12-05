@@ -23,6 +23,11 @@ export function advanceOwnedWeapons(registry, dt, now, personalActive = false, a
   if (dt === 0) return events;
   for (const vehicle of registry.vehicles.values()) {
     if (vehicle.health <= 0) continue;
+    if (vehicle.type === 'truck') {
+      if (vehicle.weapon !== null || (vehicle.machineGuns?.length ?? 0) !== 0)
+        throw new Error(`Transport truck must remain unarmed: ${vehicle.id}`);
+      continue;
+    }
     requireWeapon(registry, vehicle.weapon, vehicle.id, vehicle.type);
     shotState(vehicle.weapon, now, false);
     for (const gun of vehicle.machineGuns ?? []) {

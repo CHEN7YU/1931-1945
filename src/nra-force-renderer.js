@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { prewarmObject3D } from './render-prewarm.js';
 import { createNraMotion, sampleNraMotion, sampleNraPhase, syncNativeAimGoal, nativeGaitParameters, nativeTravelLean, nativePoseIntent, nativeGaitDrop, nativeChestFireTarget } from './nra-motion.js';
 import { createRifleState } from './rifle-action.js';
 import { createNraAtlas, mergeNraPoseWork } from './nra-atlas.js';
@@ -883,7 +884,24 @@ function* createNraForceRendererWork(scene, camera, template, capacity, { team, 
       weaponGroupFor('engineer', true);
       await yieldStartupTask();
       await renderer.compileAsync(scene, camera);
+      const detailedWeapons = team === 'enemy' ? ['rifle', 'sniper', 'type11'] : ['rifle', 'sniper', 'zb26'];
+      slots.forEach((slot, index) => slot.view.prepareVariants?.({
+        weaponModel: detailedWeapons[index % detailedWeapons.length],
+        officer: index >= detailedWeapons.length,
+        appearance: team === 'friendly' && index % 2 ? { uniform: 'B' } : null,
+      }));
+      // Warm each complete skeleton separately. When all six detailed views and
+      // the much larger instanced pose atlas share one prewarm frustum, small
+      // officer/LMG parts can be omitted from the driver's actual draw list and
+      // still stall the first nearby combat frame.
       for (const slot of slots) slot.view.root.visible = false;
+      for (const slot of slots) {
+        await yieldStartupTask();
+        await prewarmObject3D(renderer, scene, camera, slot.view.root);
+      }
+      await yieldStartupTask();
+      await prewarmObject3D(renderer, scene, camera, root);
+      for (const slot of slots) slot.view.bind(null);
     },
     remove(actors) {
       const ids = new Set(actors.map(actor => actor.id));
@@ -893,12 +911,14 @@ function* createNraForceRendererWork(scene, camera, template, capacity, { team, 
         slot.blood?.restore(); slot.actorId = null; slot.view.bind(null);
       }
     },
-    update(actors, now, controlledId, preset, { detailLimit = null, distantPreset = preset, distantScale = 1, bloodStains = false } = {}) {
+    update(actors, now, controlledId, preset, { detailLimit = null, distantPreset = preset, distantScale = 1, bloodStains = false, corpseCoarseDistance = null } = {}) {
       if (!['high', 'low'].includes(distantPreset)) throw new RangeError('Invalid distant character quality');
       if (!Number.isFinite(distantScale) || distantScale < .65 || distantScale > 1)
         throw new RangeError('Invalid distant character distance scale');
       if (detailLimit !== null && (!Number.isInteger(detailLimit) || detailLimit < 0 || detailLimit > 6))
         throw new RangeError('Invalid native presentation detail limit');
+      if (corpseCoarseDistance !== null && (!Number.isFinite(corpseCoarseDistance) || corpseCoarseDistance < 0))
+        throw new RangeError('Invalid corpse coarse-presentation distance');
       const nextCoarseIds = new Set();
       for (const attachment of optionalAttachments) attachment.update?.(now);
       excludedIds.clear(); tiers.clear();
@@ -1053,9 +1073,11 @@ function* createNraForceRendererWork(scene, camera, template, capacity, { team, 
           }
           if (bank.blastControl) bank.blastControl.morphTargetInfluences =
             nativeActionWeights(actor.blastReaction.elapsed / BLAST_REACTION.duration, BLAST_POSE_TIMES.length, blastTimes).slice(1);
+          const settledMissionCorpse = dead && deathElapsed === 1 && corpseCoarseDistance !== null &&
+            distance > corpseCoarseDistance;
           const coarse = lodReady && !blast && !turning && !bank.chest && !bank.actionControl && !bank.rifleAction && !bank.supportSamples && !(bank.shieldWalk && pose.weight > .001) &&
             !actor.nativeMotion.postureTransition && (!dead || deathElapsed === 1) &&
-            useDistantPose(camera, distance / distantScale, coarseIds.has(actor.id), distantPreset);
+            (settledMissionCorpse || useDistantPose(camera, distance / distantScale, coarseIds.has(actor.id), distantPreset));
           const installing = sihangShieldInstalling(actor);
           const weapons = engineering ? weaponGroupFor('engineer', coarse) :
             installing || nativeSupportWeaponPresentation(actor) ? null

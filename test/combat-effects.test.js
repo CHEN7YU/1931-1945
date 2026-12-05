@@ -309,7 +309,7 @@ test('offscreen light volumes still illuminate the image and quality toggles rem
   assert.equal(effects.snapshot.visibleLights, 1);
   effects.configure({ ...settings, preset: 'low' });
   assert.equal(effects.snapshot.visibleLights, 0);
-  assert.equal(effects.snapshot.shaderLights, 0);
+  assert.equal(effects.snapshot.shaderLights, 0, 'the low preset does not allocate shader lights');
   effects.configure({ ...settings, effects: { muzzle: false, muzzleLight: false, hitParticles: false } });
   assert.equal(effects.snapshot.fragments + effects.snapshot.clouds + effects.snapshot.lights, 0);
   effects.clear();
@@ -326,4 +326,16 @@ test('automatic optional-light reduction zeros illumination without changing the
   effects.configure({ ...settings, effects: { ...settings.effects, muzzleLight: false } });
   assert.equal(effects.snapshot.visibleLights, 0);
   assert.equal(effects.snapshot.shaderLights, 2, 'automatic shedding must not recompile every lit material');
+});
+
+test('battle loading uploads every explosion texture and compiles its shader variants before first fire', async () => {
+  const { effects } = fixture(), textures = [], compiled = [];
+  const result = await effects.prepare({
+    initTexture(texture) { textures.push(texture); },
+    async compileAsync(scene, camera) { compiled.push({ scene, camera }); },
+  });
+  assert.equal(new Set(textures).size, 4);
+  assert.deepEqual(result, { textures: 4, shaderVariants: 5 });
+  assert.equal(compiled.length, 1);
+  assert.equal(effects.snapshot.renderedClouds, 0, 'prewarming must not leak a live effect into the battle');
 });
